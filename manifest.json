@@ -1,0 +1,23 @@
+{
+  "id": "./",
+  "short_name": "Secret Hitler",
+  "name": "Secret Hitler Online",
+  "description": "An online adaptation of the Secret Hitler board game for up to 10 players.",
+  "icons": [
+    {
+      "src": "logo192.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "src": "logo512.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    }
+  ],
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#e05b2b",
+  "background_color": "#4d4945"
+}
