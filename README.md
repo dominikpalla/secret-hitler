@@ -15,6 +15,18 @@ There are instructions on how to play the game provided on the website, and plen
 
 For more information, read the [official rulebook here](https://www.secrethitler.com/assets/Secret_Hitler_Rules.pdf).
 
+## About this fork
+This is a modified version of [Secret-Hitler-Online by ShrimpCryptid](https://github.com/ShrimpCryptid/Secret-Hitler-Online), shared under the same [CC BY-NC-SA 4.0](LICENSE) license. The rules, texts, art and bots are those of the original. What changed:
+
+- **No server.** The lobby and the game run in the browser of the player who creates the lobby (`frontend/src/server`, a TypeScript port of the Java backend). The others connect to it over WebRTC; the public [PeerJS](https://peerjs.com) broker only introduces the browsers to each other. The website is static and runs on GitHub Pages.
+- **Players can drop out and return.** When a phone falls asleep, the browser goes to the background or the page reloads, the player returns to their seat automatically. The game waits when the host is away. The host can let a bot play for a missing player.
+- **Installable app (PWA)** that also opens offline for a game with bots.
+- All player icons are available without sharing the website. Analytics were removed and fonts are bundled.
+
+The host's browser knows all roles, so the host has to be trusted not to look for them in the developer tools.
+
+The `backend` folder is the original Java server. This version does not use it.
+
 ## About this project
 ### Technical Details
 The Java server is divided into the [game simulation](src/main/java/game) and the [REST API](src/main/java/server). Communication between the server and client is done via websocket and HTTP requests, using the [Javalin library](https://javalin.io/).

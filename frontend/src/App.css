@@ -227,3 +227,22 @@ textarea {
 #victory-header {
     width: 100%;
 }
+
+#connection-notice {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 90; /* Above the alerts, which can stay open while reconnecting. */
+    margin: 0;
+    padding: 8px 12px;
+    text-align: center;
+    color: var(--textColorWhite);
+    background-color: var(--buttonShadowFill);
+}
+
+#game-footer button {
+    margin: 10px 14px;
+    padding: 6px 14px;
+    font-size: calc(10px + 1vmin);
+}

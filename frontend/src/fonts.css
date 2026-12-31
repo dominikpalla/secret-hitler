@@ -1,1 +1,6 @@
-@import url("https://fonts.googleapis.com/css2?family=Germania+One&family=Montserrat:wght@700&family=Montserrat:wght@500&display=swap");
+@import "@fontsource/germania-one/latin-400.css";
+@import "@fontsource/germania-one/latin-ext-400.css";
+@import "@fontsource/montserrat/latin-500.css";
+@import "@fontsource/montserrat/latin-ext-500.css";
+@import "@fontsource/montserrat/latin-700.css";
+@import "@fontsource/montserrat/latin-ext-700.css";

@@ -1,5 +1,4 @@
 import React, { Component } from "react";
-import ReactGA from "react-ga";
 import "./App.css";
 import "./Lobby.css";
 import "./fonts.css";
@@ -11,12 +10,6 @@ import EventBar from "./event-bar/EventBar";
 // TODO: replace constants with enums from types
 import {
   PAGE,
-  MAX_FAILED_CONNECTIONS,
-  SERVER_ADDRESS_HTTP,
-  NEW_LOBBY,
-  CHECK_LOGIN,
-  SERVER_ADDRESS,
-  WEBSOCKET,
   PARAM_USERNAMES,
   LOBBY_CODE_LENGTH,
   PARAM_STATE,
@@ -28,7 +21,6 @@ import {
   PARAM_PACKET_TYPE,
   PACKET_LOBBY,
   PACKET_GAME_STATE,
-  PACKET_INVESTIGATION,
   PACKET_OK,
   STATE_SETUP,
   STATE_POST_LEGISLATIVE,
@@ -38,18 +30,12 @@ import {
   STATE_PP_ELECTION,
   STATE_PP_PEEK,
   PLAYER_IS_ALIVE,
-  PARAM_TARGET,
   STATE_FASCIST_VICTORY_ELECTION,
   STATE_FASCIST_VICTORY_POLICY,
   STATE_LIBERAL_VICTORY_EXECUTION,
   STATE_LIBERAL_VICTORY_POLICY,
-  WEBSOCKET_HEADER,
   DEBUG,
-  PACKET_PONG,
-  PING_INTERVAL,
-  SERVER_PING,
   PARAM_ICON,
-  PARAM_INVESTIGATION,
 } from "./constants";
 
 import PlayerDisplay, {
@@ -90,9 +76,21 @@ import {
   LobbyState,
   Role,
   ServerRequestPayload,
-  WSCommand,
   WSCommandType,
 } from "./types";
+import {
+  checkLogin,
+  createLobby,
+  GameSocket,
+  getLoginError,
+  openSocket,
+  restoreHostedLobby,
+} from "./server/connection";
+import { LoginStatus } from "./server/lobby";
+import { loadSession, saveSession } from "./server/storage";
+import { keepScreenOn } from "./util/wakeLock";
+import InstallApp from "./util/InstallApp";
+import MissingPlayers from "./player/MissingPlayers";
 
 const EVENT_BAR_FADE_OUT_DURATION = 500;
 const CUSTOM_ALERT_FADE_DURATION = 1000;
@@ -120,6 +118,8 @@ const DEFAULT_GAME_STATE: GameState = {
   lastPolicy: "",
   peek: [],
   icon: {},
+  missing: [],
+  replaced: [],
 };
 
 const COOKIE_NAME = "name";
@@ -163,6 +163,8 @@ type AppState = {
   eventBarMessage: string;
   statusBarText: string;
   allAnimationsFinished: boolean;
+  /** A problem with the connection, shown on top of every page. */
+  connectionNotice: string;
 };
 
 const defaultAppState: AppState = {
@@ -192,18 +194,18 @@ const defaultAppState: AppState = {
   eventBarMessage: "",
   statusBarText: "---",
   allAnimationsFinished: true,
+  connectionNotice: "",
 };
 
 class App extends Component<{}, AppState> {
-  websocket?: WebSocket = undefined;
-  failedConnections: number = 0;
-  pingInterval?: NodeJS.Timeout = undefined;
-  reconnectOnConnectionClosed: boolean = true;
+  websocket?: GameSocket = undefined;
+  /** Whether the next game state should be shown as if entering the game. */
+  isEnteringGame: boolean = true;
   snackbarMessages: number = 0;
   animationQueue: (() => void)[] = [];
   okMessageListeners: (() => void)[] = [];
   allAnimationsFinished: boolean = true;
-  gameOver: boolean = false;
+  animationTimers: Set<NodeJS.Timeout> = new Set();
 
   // noinspection DuplicatedCode
   constructor(props: any) {
@@ -219,13 +221,7 @@ class App extends Component<{}, AppState> {
       createLobbyName: name || "",
     };
 
-    // The website uses Google Analytics!
-    ReactGA.initialize("UA-166327773-1");
-    ReactGA.pageview("/");
-
     // These are necessary for handling class fields safely (ex: websocket)
-    this.onWebSocketClose = this.onWebSocketClose.bind(this);
-    this.tryOpenWebSocket = this.tryOpenWebSocket.bind(this);
     this.onClickLeaveLobby = this.onClickLeaveLobby.bind(this);
     this.onClickCopy = this.onClickCopy.bind(this);
     this.onClickStartGame = this.onClickStartGame.bind(this);
@@ -240,186 +236,89 @@ class App extends Component<{}, AppState> {
     this.showChangeIconAlert = this.showChangeIconAlert.bind(this);
     this.updateChangeIconAlert = this.updateChangeIconAlert.bind(this);
     this.onClickChangeIcon = this.onClickChangeIcon.bind(this);
+  }
 
-    // Ping the server to wake it up if it's not currently being used
-    // This reduces the delay users experience when starting lobbies
-    fetch(SERVER_ADDRESS_HTTP + SERVER_PING);
+  componentDidMount() {
+    this.tryResumeSession();
   }
 
   /////////// Server Communication
   // <editor-fold desc="Server Communication">
 
   /**
-   * Attempts to request the server to create a new lobby and returns the response.
-   * @return {Promise<Response>}
+   * Returns to the lobby the player was in before the page was reloaded.
+   * Phones do this on their own to pages that were left in the background.
    */
-  async tryCreateLobby() {
-    return fetch(SERVER_ADDRESS_HTTP + NEW_LOBBY);
+  async tryResumeSession() {
+    const session = loadSession();
+    const linkedLobby = new URLSearchParams(window.location.search).get("lobby");
+    if (
+      !session ||
+      (linkedLobby && linkedLobby.toUpperCase() !== session.lobby) ||
+      (session.isHost && !(await restoreHostedLobby(session.lobby)))
+    ) {
+      return;
+    }
+    this.openWebSocket(session.name, session.lobby);
   }
 
   /**
-   * Checks if the login is valid.
-   * @param name the name of the user.
-   * @param lobby the lobby code.
-   * @return {Promise<Response>} The response from the server.
-   */
-  async tryLogin(name: string, lobby: string) {
-    ReactGA.event({
-      category: "Login Attempt",
-      action: "User attempted to provide login credentials to the server.",
-    });
-    return await fetch(
-      SERVER_ADDRESS_HTTP +
-        CHECK_LOGIN +
-        "?name=" +
-        encodeURI(name) +
-        "&lobby=" +
-        encodeURI(lobby)
-    );
-  }
-
-  /**
-   * Attempts to open a WebSocket with the server.
+   * Connects to a lobby and opens the lobby page.
    * @param name the name of the user to connect with.
    * @param lobby the lobby to connect with.
-   * @effects If a connection was successfully established, sets the state with the {@code name}, {@code lobby},
-   *          and {@code ws} parameters. The WebSocket has a message callback to this.onWebSocketMessage().
-   * @return {boolean} true if the connection was opened successfully. Otherwise, returns false.
+   * @effects The connection reopens by itself whenever it is lost. Its messages are passed to
+   *          this.onWebSocketMessage().
    */
-  tryOpenWebSocket(name: string, lobby: string) {
-    if (DEBUG) {
-      console.log("Opening connection with lobby: " + lobby);
-      console.log("Failed connections: " + this.failedConnections);
-    }
-    let url =
-      WEBSOCKET_HEADER +
-      SERVER_ADDRESS +
-      WEBSOCKET +
-      "?name=" +
-      encodeURIComponent(name) +
-      "&lobby=" +
-      encodeURIComponent(lobby);
-    if (DEBUG) {
-      console.trace("TryOpenWebsocket URL: " + url);
-    }
+  openWebSocket(name: string, lobby: string) {
+    const ws = openSocket(name, lobby);
+    this.websocket = ws;
+    this.isEnteringGame = true;
+    ws.onopen = () => {
+      // Anything on the screen may be out of date, so start over.
+      this.clearAlerts();
+      this.isEnteringGame = true;
+    };
+    ws.onmessage = (message) => this.onWebSocketMessage(message);
+    ws.onnotice = (notice) => this.setState({ connectionNotice: notice });
+    ws.onclose = (reason) => this.returnToLogin(reason);
 
-    // Close existing websocket
-    if (this.websocket) {
-      // Clear onClose event to prevent reconnection
-      this.websocket.onclose = () => {};
-      this.websocket.close();
-      this.websocket = undefined;
-    }
-
-    let ws = new WebSocket(url);
-    if (ws.OPEN) {
-      console.log("Websocket opened successfully to " + url);
-      this.websocket = ws;
-      this.reconnectOnConnectionClosed = true;
-      // Only move the player to the lobby page if they were logging in.
-      // This is to prevent the bug where players flash in/out of the lobby page
-      // at random points in the game.
-      if (this.state.page === PAGE.LOGIN) {
-        this.setState({ page: PAGE.LOBBY });
-      }
-      this.setState({
-        name: name,
-        lobby: lobby,
-        usernames: [],
-        joinName: "",
-        joinLobby: "",
-        joinError: "",
-        createLobbyName: "",
-        createLobbyError: "",
-      });
-      ws.onmessage = (msg) => this.onWebSocketMessage(msg);
-      ws.onclose = () => this.onWebSocketClose();
-
-      // Ping the web server at a set interval.
-      if (this.pingInterval) {
-        clearInterval(this.pingInterval);
-      }
-      this.pingInterval = setInterval(() => {
-        this.sendWSCommand({ command: WSCommandType.PING });
-      }, PING_INTERVAL);
-
-      return true;
-    } else {
-      return false;
-    }
+    this.setState({
+      page: PAGE.LOBBY,
+      name: name,
+      lobby: lobby,
+      usernames: [],
+      joinName: "",
+      joinLobby: "",
+      joinError: "",
+      createLobbyName: "",
+      createLobbyError: "",
+      connectionNotice: "",
+    });
+    saveSession({ name, lobby, isHost: ws.isHost });
+    keepScreenOn(true);
   }
 
   /**
-   * Called when the websocket closes.
-   * @effects attempts to reopen the websocket connection.
-   *          If the user pressed the "Leave Lobby" button or a maximum number of attempts has been reached
-   *          ({@code MAX_FAILED_CONNECTIONS}), does not reopen the websocket connection and returns the user to the
-   *          login screen with a relevant error message.
+   * Shows the login page after the connection ended for good.
+   * @param error the reason to show, or an empty string if the user left.
    */
-  onWebSocketClose() {
-    // Clear the server ping interval when the socket is closed.
-    if (this.pingInterval) {
-      clearInterval(this.pingInterval);
-    }
-
-    console.log(
-      "A websocket closed: " +
-        this.websocket?.url +
-        ". Reopening to current lobby " +
-        this.state.lobby
-    );
-    //
-
-    if (
-      this.reconnectOnConnectionClosed &&
-      this.failedConnections < MAX_FAILED_CONNECTIONS
-    ) {
-      if (this.failedConnections >= 1) {
-        // Only show the error bar if the first attempt has failed.
-        this.showSnackBar("Lost connection to the server: retrying...");
-        ReactGA.event({
-          category: "Lost Server Connection",
-          action: "User lost connection to the server. (>1 attempts)",
-        });
-      }
-      this.failedConnections += 1;
-      this.tryOpenWebSocket(this.state.name, this.state.lobby);
-    } else if (this.reconnectOnConnectionClosed) {
-      if (DEBUG) {
-        console.log("Disconnecting from lobby.");
-      }
-      this.setState({
-        joinName: this.state.name,
-        joinLobby: this.state.lobby,
-        joinError: "Disconnected from the lobby.",
-        page: PAGE.LOGIN,
-      });
-      ReactGA.event({
-        category: "Lost Server Connection (Terminal)",
-        action:
-          "User was unable to reconnect to the server. (max attempts reached)",
-      });
-      this.clearAnimationQueue();
-    } else {
-      // User purposefully closed the connection.
-      if (this.gameOver) {
-        // Do not reopen if the game is over, since disconnecting is intentional.
-      } else {
-        this.setState({
-          page: PAGE.LOGIN,
-          joinName: this.state.name,
-          joinLobby: this.state.lobby,
-          joinError: "",
-        });
-        this.clearAnimationQueue();
-      }
-    }
+  returnToLogin(error: string) {
+    this.websocket = undefined;
+    saveSession(null);
+    keepScreenOn(false);
+    this.clearAlerts();
+    this.setState({
+      page: PAGE.LOGIN,
+      joinName: this.state.name,
+      joinLobby: this.state.lobby,
+      joinError: error,
+      createLobbyName: this.state.name,
+      connectionNotice: "",
+      gameState: DEFAULT_GAME_STATE,
+    });
   }
 
-  async onWebSocketMessage(msg: MessageEvent) {
-    this.failedConnections = 0;
-    let message = JSON.parse(msg.data);
-    // Decode message contents as communication is encoded
+  onWebSocketMessage(message: any) {
     if (DEBUG) {
       console.log(message);
     }
@@ -429,6 +328,7 @@ class App extends Component<{}, AppState> {
           usernames: message[PARAM_USERNAMES],
           icons: message[PARAM_ICON],
           page: PAGE.LOBBY,
+          gameState: DEFAULT_GAME_STATE,
         });
         if (message[PARAM_ICON][this.state.name] === defaultPortrait) {
           this.showChangeIconAlert();
@@ -437,9 +337,12 @@ class App extends Component<{}, AppState> {
         break;
 
       case PACKET_GAME_STATE:
-        if (message !== this.state.gameState) {
-          this.onGameStateChanged(message);
+        if (this.state.page !== PAGE.GAME) {
+          // Close the icon selection, which would hold up all animations.
+          this.clearAlerts();
+          this.isEnteringGame = true;
         }
+        this.onGameStateChanged(message);
         this.setState({ gameState: message, page: PAGE.GAME });
         break;
 
@@ -451,24 +354,6 @@ class App extends Component<{}, AppState> {
         this.okMessageListeners = []; // clear all listeners.
         break;
 
-      case PACKET_INVESTIGATION:
-        // Trigger investigation screen when the server responds.
-        console.log(
-          "Investigated player role: " + message[PARAM_INVESTIGATION]
-        );
-        // Set party to liberal/fascist using sent packet
-        const party = message[PARAM_INVESTIGATION];
-
-        this.queueAlert(
-          <InvestigationAlert
-            party={party}
-            target={message[PARAM_TARGET]}
-            hideAlert={this.hideAlertAndFinish}
-          />,
-          false
-        );
-        break;
-      case PACKET_PONG:
       default:
       // No action
     }
@@ -476,31 +361,14 @@ class App extends Component<{}, AppState> {
 
   /**
    * Sends a specified command to the server.
-   * @param command the String command label.
-   * @param params a dictionary of any parameters that need to be provided with the command.
-   * @effects sends a message to the server with the following parameters:
-   *          {@code PARAM_COMMAND}: {@code command}
-   *          {@code PARAM_LOBBY}: {@code this.state.lobby}
-   *          {@code PARAM_NAME}: {@code this.state.name}
-   *          and each (key, value) pair in {@code params}.
+   * @param request the command, including any parameters it needs.
    */
   sendWSCommand(request: ServerRequestPayload) {
-    // Do not need to encode name + lobby because this is sent through websocket
-    const data: WSCommand = {
-      ...request,
-      name: this.state.name,
-      lobby: this.state.lobby,
-    };
-
     if (DEBUG) {
-      console.log(JSON.stringify(data));
+      console.log(JSON.stringify(request));
     }
     if (this.websocket !== undefined) {
-      this.websocket.send(JSON.stringify(data));
-    } else {
-      this.showSnackBar(
-        "Could not connect to the server. Try refreshing the page if this happens again."
-      );
+      this.websocket.send(request);
     }
   }
 
@@ -551,129 +419,46 @@ class App extends Component<{}, AppState> {
   }
 
   /**
-   * Attempts to connect to the lobby via websocket.
+   * Checks the name and the lobby, then connects to the lobby.
    */
-  onClickJoin = () => {
+  onClickJoin = async () => {
+    const { joinName, joinLobby } = this.state;
     this.setState({ joinError: "Connecting..." });
-    this.tryLogin(this.state.joinName, this.state.joinLobby)
-      .then((response) => {
-        if (!response.ok) {
-          if (DEBUG) {
-            console.log("Response is not ok");
-          }
-          if (response.status === 404) {
-            this.setState({ joinError: "The lobby could not be found." });
-            ReactGA.event({
-              category: "Login Failed",
-              action: "Lobby not found - User unable to connect.",
-            });
-          } else if (response.status === 403) {
-            this.setState({
-              joinError:
-                "There is already a user with the name '" +
-                this.state.joinName +
-                "' in the lobby.",
-            });
-            ReactGA.event({
-              category: "Login Failed",
-              action: "Duplicate name - User unable to connect.",
-            });
-          } else if (response.status === 488) {
-            this.setState({ joinError: "The lobby is currently in a game." });
-            ReactGA.event({
-              category: "Login Failed",
-              action: "Ongoing game - User unable to connect.",
-            });
-          } else if (response.status === 489) {
-            this.setState({ joinError: "The lobby is currently full." });
-            ReactGA.event({
-              category: "Login Failed",
-              action: "Lobby full - User unable to connect.",
-            });
-          } else {
-            this.setState({
-              joinError:
-                "There was an error connecting to the server. Please try again.",
-            });
-            ReactGA.event({
-              category: "Login Failed",
-              action: "Misc - User was unable to connect.",
-            });
-          }
-        } else {
-          // Username and lobby were verified. Try to open websocket.
-          if (
-            !this.tryOpenWebSocket(this.state.joinName, this.state.joinLobby)
-          ) {
-            this.setState({
-              joinError:
-                "There was an error connecting to the server. Please try again.",
-            });
-          } else {
-            // Save the username and lobby login
-            Cookies.set(COOKIE_NAME, this.state.name, { expires: 7 });
-            Cookies.set(COOKIE_LOBBY, this.state.joinLobby);
-          }
-        }
-      })
-      .catch(() => {
-        this.setState({
-          joinError:
-            "There was an error contacting the server. Please wait and try again.",
-        });
+    let status: LoginStatus;
+    try {
+      status = await checkLogin(joinName, joinLobby);
+    } catch {
+      this.setState({
+        joinError:
+          "The lobby could not be reached. Please check your connection and try again.",
       });
+      return;
+    }
+    if (status !== LoginStatus.OK) {
+      this.setState({ joinError: getLoginError(status, joinName) });
+      return;
+    }
+    this.openWebSocket(joinName, joinLobby);
+    // Save the username and lobby login
+    Cookies.set(COOKIE_NAME, joinName, { expires: 7 });
+    Cookies.set(COOKIE_LOBBY, joinLobby);
   };
 
   /**
-   * Attempts to connect to the server and create a new lobby, and then opens a connection to the lobby.
+   * Creates a new lobby in this browser and then connects to it.
    */
-  onClickCreateLobby = () => {
+  onClickCreateLobby = async () => {
+    const name = this.state.createLobbyName;
     this.setState({ createLobbyError: "Connecting..." });
-    this.tryCreateLobby()
-      .then((response) => {
-        if (response.ok) {
-          response.text().then((lobbyCode) => {
-            if (!this.tryOpenWebSocket(this.state.createLobbyName, lobbyCode)) {
-              // if the connection failed
-              this.setState({
-                createLobbyError:
-                  "There was an error connecting to the server. Please try again.",
-              });
-              ReactGA.event({
-                category: "Lobby Creation Failed",
-                action: "Failed to create a new lobby.",
-              });
-            } else {
-              ReactGA.event({
-                category: "Lobby Created",
-                action: "Successfully created new lobby.",
-              });
-              // Save the username and lobby login
-              Cookies.set(COOKIE_NAME, this.state.name, { expires: 7 });
-              Cookies.set(COOKIE_LOBBY, lobbyCode);
-            }
-          });
-        } else {
-          this.setState({
-            createLobbyError:
-              "There was an error connecting to the server. Please try again.",
-          });
-          ReactGA.event({
-            category: "Lobby Creation Failed",
-            action: "Failed to create a new lobby.",
-          });
-        }
-      })
-      .catch(() => {
-        this.setState({
-          createLobbyError:
-            "There was an error connecting to the server. Please try again.",
-        });
-        ReactGA.event({
-          category: "Lobby Creation Failed",
-          action: "Failed to create a new lobby.",
-        });
-      });
+    try {
+      const lobby = await createLobby();
+      this.openWebSocket(name, lobby);
+      // Save the username and lobby login
+      Cookies.set(COOKIE_NAME, name, { expires: 7 });
+      Cookies.set(COOKIE_LOBBY, lobby);
+    } catch (error) {
+      this.setState({ createLobbyError: (error as Error).message });
+    }
   };
 
   renderLoginPage() {
@@ -733,6 +518,7 @@ class App extends Component<{}, AppState> {
             CREATE LOBBY
           </button>
         </div>
+        <InstallApp />
         <AnnouncementBox>
           <h2>Announcing: BOTS!</h2>
           <p>
@@ -775,7 +561,7 @@ class App extends Component<{}, AppState> {
       return (
         <Player
           key={i}
-          name={i === 0 ? name : name + " [Host]"}
+          name={i === 0 ? name + " [Host]" : name}
           showRole={false}
           icon={this.state.icons[name]}
           isBusy={this.state.icons[name] === defaultPortrait}
@@ -801,9 +587,6 @@ class App extends Component<{}, AppState> {
           playerToIcon={this.state.icons}
           players={this.state.usernames}
           user={this.state.name}
-          onClickTweet={() => {
-            ReactGA.event({ category: "Sharing", action: "User shared tweet" });
-          }}
         />
       ),
     });
@@ -831,16 +614,17 @@ class App extends Component<{}, AppState> {
    * Contacts the server and requests to start the game.
    */
   onClickStartGame() {
-    ReactGA.event({
-      category: "Starting Game",
-      action: this.state.usernames.length + " players started game.",
-    });
     this.sendWSCommand({ command: WSCommandType.START_GAME });
   }
 
   onClickLeaveLobby() {
-    this.websocket?.close();
-    this.reconnectOnConnectionClosed = false;
+    const question = this.websocket?.isHost
+      ? "The game runs in your browser. Close the lobby for everyone?"
+      : "Do you want to leave the lobby?";
+    if (window.confirm(question)) {
+      this.websocket?.leave();
+      this.returnToLogin("");
+    }
   }
 
   onClickCopy() {
@@ -909,7 +693,12 @@ class App extends Component<{}, AppState> {
             <textarea
               id="linkText"
               readOnly={true}
-              value={"https://secret-hitler.online/?lobby=" + this.state.lobby}
+              value={
+                window.location.origin +
+                window.location.pathname +
+                "?lobby=" +
+                this.state.lobby
+              }
             />
             <button onClick={this.onClickCopy}>COPY</button>
           </div>
@@ -1024,6 +813,16 @@ class App extends Component<{}, AppState> {
    */
   onGameStateChanged(newState: GameState) {
     let oldState = this.state.gameState;
+    if (this.isEnteringGame) {
+      // Continue from what the player has already seen of this game, if anything.
+      const isSameGame =
+        oldState.playerOrder.join() === newState.playerOrder.join();
+      oldState = {
+        ...(isSameGame ? oldState : newState),
+        state: LobbyState.SETUP,
+      };
+      this.isEnteringGame = false;
+    }
     let name = this.state.name;
     let isPresident = this.state.name === newState.president;
     let isChancellor = this.state.name === newState.chancellor;
@@ -1056,7 +855,7 @@ class App extends Component<{}, AppState> {
     ];
     if (statesToShowPolicyFor.includes(state)) {
       // Check if the election tracker changed positions.
-      if (newState.electionTracker !== this.state.gameState.electionTracker) {
+      if (newState.electionTracker !== oldState.electionTracker) {
         let newPos = newState.electionTracker;
         let advancedToThree = newPos === 0 && newState.electionTrackerAdvanced;
         // We ignore all resets to 0, unless that reset was caused by the election tracker reaching 3.
@@ -1103,12 +902,12 @@ class App extends Component<{}, AppState> {
           fascistPolicies: newState.fascistPolicies,
           electionTracker: newState.electionTracker,
         });
-        setTimeout(() => this.onAnimationFinish(), 500);
+        this.addAnimationStep(() => this.onAnimationFinish(), 500);
       });
     }
 
     // Check for state change
-    if (newState[PARAM_STATE] !== this.state.gameState[PARAM_STATE]) {
+    if (newState[PARAM_STATE] !== oldState[PARAM_STATE]) {
       // state has changed
       switch (newState[PARAM_STATE]) {
         case STATE_CHANCELLOR_NOMINATION:
@@ -1351,9 +1150,15 @@ class App extends Component<{}, AppState> {
                   </ButtonPrompt>,
                   true
                 );
-              } else {
-                // Is President; do nothing because we handle the
-                // response directly from the server.
+              } else if (newState.investigation) {
+                this.queueAlert(
+                  <InvestigationAlert
+                    party={newState.investigation}
+                    target={newState.targetUser!}
+                    hideAlert={this.hideAlertAndFinish}
+                  />,
+                  false
+                );
               }
               break;
             case STATE_PP_PEEK: // No additional case is necessary for peeking.
@@ -1402,27 +1207,6 @@ class App extends Component<{}, AppState> {
           let liberalVictoryPolicy = state === STATE_LIBERAL_VICTORY_POLICY;
           let liberalVictoryExecution =
             state === STATE_LIBERAL_VICTORY_EXECUTION;
-          let playerID = newState.players[name].id;
-          let playerWon =
-            (playerID === Role.LIBERAL &&
-              (liberalVictoryExecution || liberalVictoryPolicy)) ||
-            (playerID !== Role.LIBERAL &&
-              (fascistVictoryElection || fascistVictoryPolicy));
-
-          // Register player victory/loss with analytics.
-          // TODO: Only register if player is host, or if player is the only
-          // non-bot player in the game.
-          if (playerWon) {
-            ReactGA.event({
-              category: "Victory",
-              action: playerID + " team won the game.",
-            });
-          } else {
-            ReactGA.event({
-              category: "Loss",
-              action: playerID + " team lost the game.",
-            });
-          }
 
           if (fascistVictoryElection || fascistVictoryPolicy) {
             players = fascistPlayers.concat(liberalPlayers);
@@ -1472,9 +1256,7 @@ class App extends Component<{}, AppState> {
                   }}
                   buttonText={"RETURN TO LOBBY"}
                   buttonOnClick={() => {
-                    this.gameOver = false;
-                    this.reconnectOnConnectionClosed = true;
-                    this.tryOpenWebSocket(this.state.name, this.state.lobby);
+                    this.openWebSocket(this.state.name, this.state.lobby);
                     this.hideAlertAndFinish();
                     this.setState({
                       page: PAGE.LOBBY,
@@ -1501,8 +1283,6 @@ class App extends Component<{}, AppState> {
               showAlert: true,
             });
           });
-          this.gameOver = true;
-          this.reconnectOnConnectionClosed = false;
           this.websocket?.close();
           break;
 
@@ -1549,6 +1329,33 @@ class App extends Component<{}, AppState> {
     this.allAnimationsFinished = true;
     this.setState({ allAnimationsFinished: true });
     this.animationQueue = [];
+    this.animationTimers.forEach((timer) => clearTimeout(timer));
+    this.animationTimers.clear();
+  }
+
+  /**
+   * Clears the animation queue and everything it is currently showing.
+   */
+  clearAlerts() {
+    this.clearAnimationQueue();
+    this.okMessageListeners = [];
+    this.setState({
+      showAlert: false,
+      alertContent: <div />,
+      showEventBar: false,
+      showVotes: false,
+    });
+  }
+
+  /**
+   * Runs a step of an animation after a delay, unless the animations are cleared before that.
+   */
+  addAnimationStep(func: () => void, delay: number) {
+    const timer = setTimeout(() => {
+      this.animationTimers.delete(timer);
+      func();
+    }, delay);
+    this.animationTimers.add(timer);
   }
 
   /**
@@ -1571,7 +1378,7 @@ class App extends Component<{}, AppState> {
 
   showVotes(newState: GameState) {
     this.setState({ statusBarText: "Tallying votes..." });
-    setTimeout(() => {
+    this.addAnimationStep(() => {
       this.setState({ showVotes: true });
     }, 1000);
     // Calculate final result:
@@ -1585,7 +1392,7 @@ class App extends Component<{}, AppState> {
         noVotes++;
       }
     });
-    setTimeout(() => {
+    this.addAnimationStep(() => {
       if (yesVotes > noVotes) {
         this.setState({
           statusBarText: yesVotes + " - " + noVotes + ": Vote passed",
@@ -1596,11 +1403,11 @@ class App extends Component<{}, AppState> {
         });
       }
     }, 2000);
-    setTimeout(
+    this.addAnimationStep(
       () => this.setState({ showVotes: false, statusBarText: "" }),
       6000
     );
-    setTimeout(() => {
+    this.addAnimationStep(() => {
       this.onAnimationFinish();
     }, 6500);
   }
@@ -1625,7 +1432,7 @@ class App extends Component<{}, AppState> {
   hideAlertAndFinish(delayExit = true) {
     this.setState({ showAlert: false });
     if (delayExit) {
-      setTimeout(() => {
+      this.addAnimationStep(() => {
         this.setState({ alertContent: <div /> }); // reset the alert box contents
         this.onAnimationFinish();
       }, CUSTOM_ALERT_FADE_DURATION);
@@ -1648,10 +1455,10 @@ class App extends Component<{}, AppState> {
         showEventBar: true,
         eventBarMessage: message,
       });
-      setTimeout(() => {
+      this.addAnimationStep(() => {
         this.setState({ showEventBar: false });
       }, duration);
-      setTimeout(() => {
+      this.addAnimationStep(() => {
         this.onAnimationFinish();
       }, duration + EVENT_BAR_FADE_OUT_DURATION);
     });
@@ -1724,6 +1531,12 @@ class App extends Component<{}, AppState> {
 
         <StatusBar>{this.state.statusBarText}</StatusBar>
 
+        <MissingPlayers
+          gameState={this.state.gameState}
+          isHost={!!this.websocket?.isHost}
+          sendWSCommand={this.sendWSCommand}
+        />
+
         <div style={{ display: "inline-block" }}>
           <div
             id={"Board Layout"}
@@ -1781,6 +1594,11 @@ class App extends Component<{}, AppState> {
           </div>
         </div>
 
+        <p id={"game-footer"}>
+          Lobby {this.state.lobby}
+          <button onClick={this.onClickLeaveLobby}>LEAVE GAME</button>
+        </p>
+
         <div style={{ textAlign: "center" }}>
           <div id="snackbar">{this.state.snackbarMessage}</div>
         </div>
@@ -1795,10 +1613,6 @@ class App extends Component<{}, AppState> {
     let url = window.location.search;
     let lobby = new URLSearchParams(url).get("lobby");
     if (lobby !== null && !this.state.lobbyFromURL) {
-      ReactGA.event({
-        category: "Lobby Link",
-        action: "User is using a lobby link.",
-      });
       this.setState({
         joinLobby: lobby.toUpperCase().substr(0, 4),
         lobbyFromURL: true,
@@ -1820,6 +1634,11 @@ class App extends Component<{}, AppState> {
     return (
       <>
         <HelmetMetaData />
+        {this.state.connectionNotice !== "" && (
+          <p id={"connection-notice"} role={"status"}>
+            {this.state.connectionNotice}
+          </p>
+        )}
         {page_render}
       </>
     );

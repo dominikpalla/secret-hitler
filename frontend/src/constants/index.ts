@@ -9,21 +9,9 @@ export enum PAGE {
 }
 
 export const DEBUG = process.env.REACT_APP_DEBUG !== undefined;
-export const SERVER_ADDRESS =
-  process.env.REACT_APP_SERVER_ADDRESS || "secret-hitler-online.fly.dev";
-export const SERVER_ADDRESS_HTTP =
-  process.env.REACT_APP_SERVER_ADDRESS_HTTP || "https://" + SERVER_ADDRESS;
-export const WEBSOCKET_HEADER =
-  process.env.REACT_APP_WEBSOCKET_HEADER || "wss://";
 
-export const CHECK_LOGIN = "/check-login";
-export const NEW_LOBBY = "/new-lobby";
-export const WEBSOCKET = "/game";
-export const SERVER_PING = "/ping";
-export const MAX_FAILED_CONNECTIONS = 5;
 export const LOBBY_CODE_LENGTH = 4;
 export const SERVER_TIMEOUT = 4000;
-export const PING_INTERVAL = 50000;
 
 //////// Game Constants
 export const MIN_PLAYERS = 5;
@@ -33,12 +21,9 @@ export const MAX_PLAYERS = 10;
 
 // Packet Headers
 export const PARAM_PACKET_TYPE = "type";
-export const PACKET_INVESTIGATION = "investigation";
-export const PACKET_PEEK = "peek";
 export const PACKET_GAME_STATE = "game";
 export const PACKET_LOBBY = "lobby";
 export const PACKET_OK = "ok";
-export const PACKET_PONG = "pong";
 
 // Commands
 //<editor-fold desc="Commands">
@@ -93,9 +78,6 @@ export const PARAM_USERNAMES = "usernames";
 
 // Peek
 export const PARAM_PEEK = "peek";
-
-// Investigation
-export const PARAM_INVESTIGATION = "investigation";
 
 // Incoming Data
 export const PARAM_STATE = "state";

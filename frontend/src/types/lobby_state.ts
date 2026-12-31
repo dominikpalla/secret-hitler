@@ -43,7 +43,7 @@ export type GameState = {
   // TODO: Make GameState type more complex, correlating
   // these fields with certain LobbyStates.
   // This actually is a little more complicated, since GameState currently represents the
-  // the full packet data sent by the server. See `Lobby.java` `updateUser()`
+  // the full packet data sent by the server. See `server/lobby.ts` `getGamePacket()`
   // for how all of this is packaged.
   presidentChoices?: PolicyType[];
   chancellorChoices?: PolicyType[];
@@ -51,6 +51,12 @@ export type GameState = {
   lastPolicy: string;
   vetoOccurred: boolean;
   peek?: PolicyType[];
+  /** The party of the investigated player. Only sent to the president. */
+  investigation?: PolicyType;
+  /** Disconnected players that the game is waiting for. */
+  missing: string[];
+  /** Disconnected players that a bot is playing for. */
+  replaced: string[];
 
   usernames?: string[];
   /** Maps from usernames to icon keys */
