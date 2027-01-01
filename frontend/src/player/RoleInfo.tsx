@@ -4,22 +4,25 @@ import Face from "../art/face";
 import { GameState, Role } from "../types";
 import { doFascistsKnowHitler, plural, ROLE_NAMES } from "../utils";
 
-const GOALS: Record<Role, string[]> = {
-  [Role.LIBERAL]: [
-    "Vyhraješ, když projde 5 liberálních zákonů, nebo když popravíte Hitlera.",
-    "Prohraješ, když projde 6 fašistických zákonů, nebo když se Hitler po 3. fašistickém zákonu stane kancléřem.",
-    "Měj oči otevřené a všímej si, kdo co prosazuje. Lhát může kdokoli.",
-  ],
-  [Role.FASCIST]: [
-    "Vyhraješ, když projde 6 fašistických zákonů, nebo když se Hitler po 3. fašistickém zákonu stane kancléřem.",
-    "Prohraješ, když projde 5 liberálních zákonů, nebo když Hitlera popraví.",
-    "Odváděj od Hitlera podezření a zasévej do hry zmatek.",
-  ],
-  [Role.HITLER]: [
-    "Vyhraješ, když projde 6 fašistických zákonů, nebo když se po 3. fašistickém zákonu staneš kancléřem.",
-    "Prohraješ, když projde 5 liberálních zákonů, nebo když tě popraví.",
-    "Získej si důvěru a nech fašisty, ať ti připraví cestu.",
-  ],
+const GOALS: Record<Role, { win: string; lose: string; tip: string }> = {
+  [Role.LIBERAL]: {
+    win: "Projde 5 liberálních zákonů, nebo popravíte Hitlera.",
+    lose:
+      "Projde 6 fašistických zákonů, nebo se Hitler po 3. fašistickém zákonu stane kancléřem.",
+    tip: "Všímej si, kdo co prosazuje. Lhát může kdokoli.",
+  },
+  [Role.FASCIST]: {
+    win:
+      "Projde 6 fašistických zákonů, nebo se Hitler po 3. fašistickém zákonu stane kancléřem.",
+    lose: "Projde 5 liberálních zákonů, nebo Hitlera popraví.",
+    tip: "Odváděj od Hitlera podezření a zasévej do hry zmatek.",
+  },
+  [Role.HITLER]: {
+    win:
+      "Projde 6 fašistických zákonů, nebo se po 3. fašistickém zákonu staneš kancléřem.",
+    lose: "Projde 5 liberálních zákonů, nebo tě popraví.",
+    tip: "Získej si důvěru a nech fašisty, ať ti připraví cestu.",
+  },
 };
 
 type RoleInfoProps = { gameState: GameState; user: string };
@@ -47,16 +50,26 @@ export default function RoleInfo({
       ? "Hitler o tobě ví."
       : "Kdo je Hitler, nevíš. On o vás ví.";
   }
+  const goals = GOALS[role];
   const allies = role === Role.LIBERAL ? [] : hitler.concat(fascists);
 
   return (
     <div className={"role-info " + role.toLowerCase()}>
-      <Emblem role={role} />
-      <div>
+      <div className="role-head">
+        <Emblem role={role} />
         <h2>{ROLE_NAMES[role]}</h2>
+      </div>
+      <div className="role-body">
         {allies.length > 0 && (
           <div className="allies">
-            <p>{plural(allies.length, "S tebou je", "S tebou jsou", "S tebou jsou")}</p>
+            <p>
+              {plural(
+                allies.length,
+                "S tebou je",
+                "S tebou jsou",
+                "S tebou jsou"
+              )}
+            </p>
             <ul>
               {allies.map((name) => (
                 <li key={name}>
@@ -70,12 +83,14 @@ export default function RoleInfo({
             </ul>
           </div>
         )}
-        <p>
-          <b>{note}</b>
-        </p>
-        {GOALS[role].map((line) => (
-          <p key={line}>{line}</p>
-        ))}
+        <p className="role-note">{note}</p>
+        <dl>
+          <dt>Výhra</dt>
+          <dd>{goals.win}</dd>
+          <dt>Prohra</dt>
+          <dd>{goals.lose}</dd>
+        </dl>
+        <p className="muted">{goals.tip}</p>
       </div>
     </div>
   );
