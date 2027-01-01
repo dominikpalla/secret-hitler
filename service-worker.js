@@ -2,8 +2,8 @@
  * Keeps a copy of the game, so it opens without a connection. The page itself is
  * always loaded from the network first, so a new version shows up right away.
  */
-const CACHE_PREFIX = "secret-hitler-online-";
-const CACHE = CACHE_PREFIX + "v1";
+const CACHE_PREFIX = "secret-hitler-";
+const CACHE = CACHE_PREFIX + "v2";
 
 async function precache() {
   const cache = await caches.open(CACHE);
@@ -12,7 +12,7 @@ async function precache() {
   const urls = Object.values(files).filter((url) => !url.endsWith(".map"));
   const known = await cache.keys();
   const wanted = urls
-    .concat("./", "manifest.json", "favicon.ico", "logo192.png", "logo512.png")
+    .concat("./", "manifest.json", "icon.svg", "logo192.png", "logo512.png")
     .map((url) => new URL(url, self.registration.scope).href);
 
   // Files in static/ have a hash in their name, so they never change.
