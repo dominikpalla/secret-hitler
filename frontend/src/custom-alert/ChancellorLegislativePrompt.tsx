@@ -2,7 +2,6 @@ import React, { Component } from "react";
 import ButtonPrompt from "./ButtonPrompt";
 import { SERVER_TIMEOUT } from "../constants";
 
-import "../util/PolicyDisplay.css";
 import PolicyDisplay from "../util/PolicyDisplay";
 import { PolicyType, SendWSCommand, WSCommandType } from "../types";
 
@@ -65,65 +64,52 @@ class ChancellorLegislativePrompt extends Component<
     } else {
       // veto power is not activated
       this.props.showError(
-        "Veto power is unlocked when there are 5 fascist policies."
+        "Veto je možné až po 5. fašistickém zákonu."
       );
     }
   }
 
-  // noinspection DuplicatedCode
   render() {
-    let props = this.props;
     return (
       <ButtonPrompt
-        label={"LEGISLATIVE SESSION"}
-        headerText={
-          "Choose a policy to enact. The remaining policy will be discarded."
-        }
-        renderHeader={() => {
-          return (
-            <>
-              <p className={"left-align"}>
-                Choose a policy to enact. The remaining policy will be
-                discarded.
+        label={"Projednávání zákonů"}
+        renderHeader={() => (
+          <>
+            <p>Vyber zákon, který začne platit. Druhý odhodíš.</p>
+            {this.props.enableVeto && (
+              <p className="warning">
+                Máš právo veta: když s ním prezident souhlasí, odhodí se oba
+                zákony.
               </p>
-              {props.fascistPolicies === 5 && (
-                <p className={"left-align highlight"}>
-                  Veto power unlocked: If you choose to veto and the president
-                  agrees to the veto, the agenda will be discarded.
-                </p>
-              )}
-            </>
-          );
-        }}
-        renderButton={() => {
-          return (
-            <div id={"legislative-button-container"}>
-              {this.props.enableVeto && (
-                <button
-                  onClick={this.onVetoButtonClick}
-                  disabled={this.state.waitingForServer}
-                >
-                  VETO
-                </button>
-              )}
+            )}
+          </>
+        )}
+        renderButton={() => (
+          <>
+            {this.props.enableVeto && (
               <button
-                onClick={this.onEnactButtonClick}
-                disabled={
-                  this.state.selection === undefined ||
-                  this.state.waitingForServer
-                }
+                onClick={this.onVetoButtonClick}
+                disabled={this.state.waitingForServer}
               >
-                ENACT
+                Navrhnout veto
               </button>
-            </div>
-          );
-        }}
+            )}
+            <button
+              className="primary"
+              onClick={this.onEnactButtonClick}
+              disabled={
+                this.state.selection === undefined || this.state.waitingForServer
+              }
+            >
+              Přijmout zákon
+            </button>
+          </>
+        )}
       >
         <PolicyDisplay
           policies={this.props.policyOptions}
           onClick={(index: number) => this.setState({ selection: index })}
           selection={this.state.selection}
-          allowSelection={true}
         />
       </ButtonPrompt>
     );

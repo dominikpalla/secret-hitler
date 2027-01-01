@@ -4,8 +4,10 @@
  */
 import { LobbyState, PolicyType, Role } from "../types";
 import {
+  doFascistsKnowHitler,
   GamePlayer,
   isFascist,
+  knowsIdentity,
   PRESIDENT_DRAW_SIZE,
   randomInt,
   SecretHitlerGame,
@@ -32,12 +34,16 @@ export default class CpuPlayer {
     this.lastUpdatedRound = game.round;
     const me = game.getPlayer(name);
     me.isCpu = true;
-    const knowsRoles =
-      me.identity === Role.FASCIST ||
-      (me.identity === Role.HITLER && game.players.length <= 6);
+    // Whoever knows all fascists also knows who the liberals are.
+    const knowsEverybody =
+      me.identity === Role.HITLER ||
+      (me.identity === Role.FASCIST && doFascistsKnowHitler(game.players.length));
     game.players.forEach((player) => {
       this.playerReputation[player.username] = 0;
-      if (knowsRoles || player === me) {
+      if (
+        knowsEverybody ||
+        knowsIdentity(me, player, game.players.length)
+      ) {
         this.knownPlayerRoles[player.username] = player.identity;
       }
     });
@@ -187,7 +193,7 @@ export default class CpuPlayer {
     if (
       isFascist(me) &&
       canHitlerWin &&
-      game.getPlayer(chancellor).identity === Role.HITLER
+      this.knownPlayerRoles[chancellor] === Role.HITLER
     ) {
       yesProbability = 0.99;
     } else if (
@@ -288,10 +294,13 @@ export default class CpuPlayer {
       me.identity === Role.LIBERAL
         ? this.choosePlayer(candidates, 1, 0, -0.4, 0.5)
         : this.choosePlayer(candidates, 1, 1, 1, 0.5);
-    this.knownPlayerRoles[target] =
-      game.investigatePlayer(target) === PolicyType.FASCIST
-        ? Role.FASCIST
-        : Role.LIBERAL;
+    const party = game.investigatePlayer(target);
+    if (this.knownPlayerRoles[target] === undefined) {
+      // Fascists know each other, so any other member of the party is Hitler.
+      const fascist = me.identity === Role.FASCIST ? Role.HITLER : Role.FASCIST;
+      this.knownPlayerRoles[target] =
+        party === PolicyType.FASCIST ? fascist : Role.LIBERAL;
+    }
   }
 
   private execute(game: SecretHitlerGame, me: GamePlayer) {

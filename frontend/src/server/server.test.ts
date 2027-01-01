@@ -220,7 +220,7 @@ describe("lobby", () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
-  function join(lobby: Lobby, name: string, key = name, isHost = false) {
+  function join(lobby: Lobby, name: string, key = name, isHost = false, isAway = false) {
     const player = {
       name,
       packets: [] as any[],
@@ -236,7 +236,7 @@ describe("lobby", () => {
         lobby.onCommand(player, { command, ...params }),
       status: LoginStatus.OK,
     };
-    player.status = lobby.connect(player, name, key, isHost);
+    player.status = lobby.connect(player, name, key, isHost, isAway);
     return player;
   }
 
@@ -287,8 +287,9 @@ describe("lobby", () => {
     players.forEach((player) => {
       const { players: seen } = player.state();
       const known = Object.keys(seen).filter((name) => seen[name].id);
-      const isFascist = seen[player.name].id === "FASCIST";
-      expect(known).toHaveLength(isFascist ? 8 : 1);
+      const role = seen[player.name].id;
+      // Hitler knows both fascists. They know each other, but not Hitler.
+      expect(known).toHaveLength(role === "HITLER" ? 3 : role === "FASCIST" ? 2 : 1);
     });
     const byName = (name: string) => players.find((p) => p.name === name)!;
     const president = byName(players[0].state().president);
@@ -304,6 +305,61 @@ describe("lobby", () => {
     players.forEach((p) =>
       expect(!!p.state().chancellorChoices).toBe(p === chancellor)
     );
+    lobby.close();
+  });
+
+  test("fascists know Hitler only in small games, Hitler knows them always", () => {
+    for (let count = 5; count <= 10; count++) {
+      const { lobby, players } = startLobby(count);
+      players[0].command(WSCommandType.START_GAME);
+      const seenBy = (role: string) => {
+        const player = players.find((p) => p.state().players[p.name].id === role)!;
+        const seen = player.state().players;
+        return Object.keys(seen)
+          .filter((name) => name !== player.name && seen[name].id)
+          .map((name) => seen[name].id)
+          .sort();
+      };
+      const fascists = Array(Math.ceil(count / 2) - 2).fill("FASCIST");
+      expect(seenBy("LIBERAL")).toEqual([]);
+      expect(seenBy("HITLER")).toEqual(fascists);
+      expect(seenBy("FASCIST")).toEqual(
+        count <= 6 ? ["HITLER"] : fascists.slice(1)
+      );
+      lobby.close();
+    }
+  });
+
+  test("bots know no more than players in their seat would", () => {
+    const game = makeGame(9);
+    const known = (name: string) => new CpuPlayer(name, game).knownPlayerRoles;
+    expect(Object.keys(known("P0"))).toHaveLength(9);
+    expect(known("P1")).toEqual({ P1: "FASCIST", P2: "FASCIST", P3: "FASCIST" });
+    expect(known("P5")).toEqual({ P5: "LIBERAL" });
+  });
+
+  test("shows at once who left the page, and lets a bot play for them", () => {
+    const { lobby, players } = startLobby(6);
+    lobby.setAway(players[3], true);
+    expect(players[0].state().missing).toEqual(["P3"]);
+    lobby.setAway(players[3], false);
+    expect(players[0].state().missing).toEqual([]);
+    players[0].command(WSCommandType.START_GAME);
+
+    lobby.setAway(players[2], true);
+    expect(players[1].state().missing).toEqual(["P2"]);
+    players[0].command(WSCommandType.REPLACE_WITH_BOT, { target: "P2" });
+    expect(players[1].state().replaced).toEqual(["P2"]);
+    // A new connection of a page in the background does not end that yet.
+    lobby.onConnectionLost(players[2]);
+    const again = join(lobby, "P2", "P2", false, true);
+    expect(players[1].state().replaced).toEqual(["P2"]);
+    lobby.setAway(again, false);
+    expect(players[1].state().replaced).toEqual([]);
+    expect(players[1].state().missing).toEqual([]);
+
+    lobby.setAway(players[0], true);
+    expect(players[1].state().missing).toEqual(["P0"]);
     lobby.close();
   });
 

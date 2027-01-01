@@ -1,15 +1,11 @@
-import React, { Component } from "react";
-import "../selectable.css";
-import "./IconSelection.css";
-import portraits, {
-  unlockedPortraits,
-  lockedPortraits,
+import React, { ReactElement } from "react";
+import Face, {
   defaultPortrait,
-} from "../assets";
-import { portraitsAltText } from "../assets";
-
-import ButtonPrompt from "./ButtonPrompt";
+  getPortraitLabel,
+  portraitNames,
+} from "../art/face";
 import { SendWSCommand, WSCommandType } from "../types";
+import ButtonPrompt from "./ButtonPrompt";
 
 type IconSelectionProps = {
   playerToIcon: Record<string, string>;
@@ -19,108 +15,35 @@ type IconSelectionProps = {
   onConfirm: () => void;
 };
 
-class IconSelection extends Component<IconSelectionProps> {
-  constructor(props: IconSelectionProps) {
-    super(props);
-
-    this.onConfirmButtonClick = this.onConfirmButtonClick.bind(this);
-    this.getIconButtonHML = this.getIconButtonHML.bind(this);
-    this.isIconInUse = this.isIconInUse.bind(this);
-  }
-
-  isIconInUse(iconID: string) {
-    let playerOrder = this.props.players;
-    for (let i = 0; i < playerOrder.length; i++) {
-      let player = playerOrder[i];
-      if (this.props.playerToIcon[player] === iconID) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  onClickIcon(iconID: string) {
-    // Two players cannot use the same icon.
-    if (!this.isIconInUse(iconID)) {
-      // This is a valid choice according to our current game state
-      // Register the selection with the server.
-      // Contact the server using provided method.
-      this.props.sendWSCommand({
-        command: WSCommandType.SELECT_ICON,
-        icon: iconID,
-      });
-    }
-  }
-
-  /**
-   * Called when any icon is clicked.
-   * @effects Attempts to send the server a command with the player's vote, and locks access to the button
-   *          for {@code SERVER_TIMEOUT} ms.
-   */
-  onConfirmButtonClick() {
-    // Check that user has a profile picture assigned according to the game state
-    if (this.props.playerToIcon[this.props.user] !== defaultPortrait) {
-      this.props.onConfirm();
-    }
-  }
-
-  getIconButtonHML(portraitNames: string[]): React.JSX.Element {
-    // Update selections based on game state given by the server (this prevents duplicate player icons).
-
-    let currPortrait = this.props.playerToIcon[this.props.user];
-
-    const iconHTML: (React.JSX.Element | undefined)[] = portraitNames.map(
-      (portraitID, index: number) => {
-        // Check if valid portrait name
-        if (!portraits[portraitID]) {
-          return undefined;
-        }
-        // Disable icons currently selected by other players.
-        let isEnabled =
-          !this.isIconInUse(portraitID) || portraitID === currPortrait;
-        let isSelected = currPortrait === portraitID;
-        // TODO: Convert this to a button since a clickable div is not accessible.
-        return (
-          <img
-            id={"icon"}
-            key={index}
-            className={
-              "selectable" +
-              (isSelected ? " selected" : "") +
-              (!isEnabled ? " disabled" : "")
-            } // Determines if selected / selectable
-            alt={portraitsAltText[portraitID]}
-            src={portraits[portraitID]}
-            draggable={false}
-            onClick={() => this.onClickIcon(portraitID)}
-          ></img>
-        );
-      }
-    );
-
-    // Return all the icons in a div container.
-    return <div id={"icon-container"}>{iconHTML}</div>;
-  }
-
-  render() {
-    return (
-      <ButtonPrompt
-        label={"PLAYER LOOK"}
-        renderHeader={() => {
-          return (
-            <>
-              <p>Choose a look, then press confirm.</p>
-              {this.getIconButtonHML(unlockedPortraits.concat(lockedPortraits))}
-            </>
-          );
-        }}
-        buttonDisabled={
-          this.props.playerToIcon[this.props.user] === defaultPortrait
-        }
-        buttonOnClick={this.onConfirmButtonClick}
-      ></ButtonPrompt>
-    );
-  }
+/** Lets the player choose a portrait that nobody else has. */
+export default function IconSelection(props: IconSelectionProps): ReactElement {
+  const mine = props.playerToIcon[props.user];
+  const taken = props.players.map((player) => props.playerToIcon[player]);
+  return (
+    <ButtonPrompt
+      label="Vyber si podobu"
+      buttonText="Hotovo"
+      buttonDisabled={!mine || mine === defaultPortrait}
+      buttonOnClick={props.onConfirm}
+    >
+      <div id="icon-container">
+        {portraitNames.map((icon) => (
+          <button
+            key={icon}
+            type="button"
+            className={"icon selectable" + (icon === mine ? " selected" : "")}
+            aria-label={getPortraitLabel(icon)}
+            aria-pressed={icon === mine}
+            disabled={icon !== mine && taken.includes(icon)}
+            onClick={() =>
+              icon !== mine &&
+              props.sendWSCommand({ command: WSCommandType.SELECT_ICON, icon })
+            }
+          >
+            <Face icon={icon} />
+          </button>
+        ))}
+      </div>
+    </ButtonPrompt>
+  );
 }
-
-export default IconSelection;

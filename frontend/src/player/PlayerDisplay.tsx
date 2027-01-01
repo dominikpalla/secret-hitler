@@ -1,7 +1,6 @@
 import React, { ReactElement, useRef, useState } from "react";
-import Player from "./Player";
+import Player, { Presence } from "./Player";
 import {
-  PLAYER_IDENTITY,
   PARAM_CHANCELLOR,
   PARAM_STATE,
   STATE_CHANCELLOR_NOMINATION,
@@ -15,9 +14,7 @@ import {
   STATE_LEGISLATIVE_CHANCELLOR,
   STATE_CHANCELLOR_VOTING,
 } from "../constants";
-import "./PlayerDisplay.css";
-import { GameState, Role } from "../types";
-import { doesHitlerKnowFascists, isVictoryState } from "../utils";
+import { GameState } from "../types";
 
 // <editor-fold desc="Player Filters">
 
@@ -29,7 +26,7 @@ export const DISABLE_NONE = () => {
  * Filter to disable only executed players.
  * @param name the name of the player
  * @param gameState the current game state.
- * @return {string} "EXECUTED" if the player is not alive,
+ * @return {string} "po smrti" if the player is not alive,
  *                  "" otherwise.
  */
 export const DISABLE_EXECUTED_PLAYERS = (
@@ -37,7 +34,7 @@ export const DISABLE_EXECUTED_PLAYERS = (
   gameState: GameState
 ) => {
   if (!gameState.players[name].alive) {
-    return "EXECUTED";
+    return "po smrti";
   }
   return "";
 };
@@ -46,8 +43,8 @@ export const DISABLE_EXECUTED_PLAYERS = (
  * Filter to disable executed and investigated players.
  * @param name the name of the player
  * @param gameState the current game state.
- * @return {string} "EXECUTED" if the player is not alive,
- *                  "INVESTIGATED" if the player has been investigated,
+ * @return {string} "po smrti" if the player is not alive,
+ *                  "prověřeno" if the player has been investigated,
  *                  "" otherwise.
  */
 export const DISABLE_INVESTIGATED_PLAYERS = (
@@ -55,9 +52,9 @@ export const DISABLE_INVESTIGATED_PLAYERS = (
   gameState: GameState
 ) => {
   if (!gameState.players[name].alive) {
-    return "EXECUTED";
+    return "po smrti";
   } else if (gameState.players[name].investigated) {
-    return "SEARCHED";
+    return "prověřeno";
   }
   return "";
 };
@@ -66,8 +63,8 @@ export const DISABLE_INVESTIGATED_PLAYERS = (
  * Filter to disable executed and investigated players.
  * @param name the name of the player
  * @param gameState the current game state.
- * @return {string} "EXECUTED" if the player is not alive,
- *                  "TERM LIMITED" if the player is-term limited
+ * @return {string} "po smrti" if the player is not alive,
+ *                  "minulá vláda" if the player is-term limited
  *                  (the last elected chancellor and, if >5 players, the last elected president.)
  *                  "" otherwise.
  */
@@ -85,11 +82,11 @@ export const DISABLE_TERM_LIMITED_PLAYERS = (
   }
 
   if (!gameState.players[name].alive) {
-    return "EXECUTED";
+    return "po smrti";
   } else if (gameState.lastChancellor === name) {
-    return "TERM LIMITED";
+    return "minulá vláda";
   } else if (gameState.lastPresident === name && livingPlayers > 5) {
-    return "TERM LIMITED";
+    return "minulá vláda";
   } else {
     return "";
   }
@@ -109,6 +106,8 @@ type PlayerDisplayProps = {
   showLabels?: boolean;
   showRoles?: boolean;
   showBusy?: boolean;
+  /** Whether to show who is connected. Needs a game state that is up to date. */
+  showPresence?: boolean;
   includeUser?: boolean;
 };
 
@@ -119,6 +118,7 @@ const defaultProps: Partial<PlayerDisplayProps> = {
   showVotes: false,
   showRoles: false,
   showLabels: true,
+  showPresence: false,
 };
 
 /**
@@ -198,33 +198,15 @@ export default function PlayerDisplay(
     return busyPlayers;
   };
 
-  /**
-   * @param gameState Current game state
-   * @param playerName Name of player to view role for
-   * @returns true if the role should be shown; false otherwise.
-   */
-  const shouldShowRole = (
-    gameState: GameState,
-    playerName: string
-  ): boolean => {
-    const myRole = gameState.players[props.user].id;
-    const otherRole = gameState.players[playerName].id;
-
-    if (otherRole === undefined) {
-      return false;
-    }
-    if (isVictoryState(gameState.state)) {
-      return true;
-    }
-    if (
-      myRole === Role.FASCIST ||
-      (myRole === Role.HITLER && doesHitlerKnowFascists(gameState))
-    ) {
-      // Hide liberal roles, because they can be redundant otherwise.
-      return otherRole !== Role.LIBERAL;
-    } else {
-      return otherRole !== undefined;
-    }
+  const getPresence = (name: string): Presence => {
+    const { missing, replaced, bots } = props.gameState;
+    return bots.includes(name)
+      ? "bot"
+      : replaced.includes(name)
+      ? "stand-in"
+      : missing.includes(name)
+      ? "away"
+      : "here";
   };
 
   /**
@@ -245,74 +227,44 @@ export default function PlayerDisplay(
     }
   };
 
-  /**
-   * Gets the HTML tags for the players in the provided indices.
-   * @param start {int} the starting index, inclusive.
-   * @param end {int} the ending index, exclusive.
-   * @return {html[]} an array of JSX representing the players in indices {@code start} (inclusive)
-   *         to {@code end} (exclusive).
-   */
-  const renderPlayer = (start: number, end: number): JSX.Element[] => {
-    const players = props.gameState.players;
-    const playerOrder = getPlayerOrder();
-    const busyPlayers = getBusyPlayerSet();
-
-    return playerOrder
-      .slice(start, end)
-      .map((playerName: string, index: number) => {
-        const playerData = players[playerName];
-
-        let roleText = "";
-        if (playerName === props.gameState[PARAM_CHANCELLOR]) {
-          roleText = "CHANCELLOR";
-        } else if (playerName === props.gameState.president) {
-          roleText = "PRESIDENT";
-        }
-
-        const disabledText = props.playerDisabledFilter!(
-          playerName,
-          props.gameState
-        );
-        const disabled = disabledText !== "";
-
-        let label;
-        if (props.showLabels) {
-          label = <p id="player-display-label">{roleText}</p>;
-        }
-
-        const isSelected = props.selection === playerName;
-        const onClick = () => {
-          onPlayerSelected(playerName);
-        };
-
-        // Skip votes for players that are not alive.
-        const showVote = index + start < playerVotesVisible && playerData.alive;
-
-        return (
-          <div id={"player-display-text-container"} key={playerName}>
-            {label}
-            <Player
-              isBusy={
-                busyPlayers.has(playerName) &&
-                !props.showVotes &&
-                props.showBusy
-              } // Do not show while voting.
-              role={playerData[PLAYER_IDENTITY]}
-              showRole={shouldShowRole(props.gameState, playerName)}
-              highlight={playerName === props.user}
-              disabled={disabled}
-              disabledText={disabledText}
-              name={playerName}
-              useAsButton={props.useAsButtons}
-              isSelected={isSelected}
-              onClick={onClick}
-              showVote={showVote}
-              vote={props.gameState.userVotes[playerName]}
-              icon={props.gameState.icon[playerName]}
-            />
-          </div>
-        );
-      });
+  const renderPlayer = (playerName: string, index: number): JSX.Element => {
+    const game = props.gameState;
+    const { alive, id } = game.players[playerName];
+    const isPresident = playerName === game.president;
+    const isChancellor = playerName === game[PARAM_CHANCELLOR];
+    // Skip votes for players that are not alive.
+    const showVote = index < playerVotesVisible && alive;
+    return (
+      <li key={playerName}>
+        <Player
+          name={playerName}
+          icon={game.icon[playerName]}
+          isUser={playerName === props.user}
+          presence={props.showPresence ? getPresence(playerName) : undefined}
+          office={
+            !props.showLabels
+              ? undefined
+              : isChancellor
+              ? "kancléř"
+              : isPresident
+              ? "prezident"
+              : undefined
+          }
+          officeClass={isChancellor ? "chancellor" : "president"}
+          role={props.showRoles ? id : undefined}
+          // Do not show while voting.
+          isBusy={
+            props.showBusy && !props.showVotes && busyPlayers.has(playerName)
+          }
+          disabledText={props.playerDisabledFilter(playerName, game)}
+          vote={showVote ? game.userVotes[playerName] : undefined}
+          isSelected={props.selection === playerName}
+          onClick={
+            props.useAsButtons ? () => onPlayerSelected(playerName) : undefined
+          }
+        />
+      </li>
+    );
   };
 
   /**
@@ -340,26 +292,6 @@ export default function PlayerDisplay(
     setPlayerVotesVisible(0);
   };
 
-  /* Note that there are two player-display-containers, so that the player tiles can be split into two rows if there
-   * is insufficient space for them.*/
-  const playerOrder = getPlayerOrder();
-
-  // divides the playerOrder at the given index to allow for even groupings if the page is too narrow to fit
-  // all players.
-  let div1, div2;
-  if (playerOrder.length <= 4) {
-    // all players can be sorted into the first group.
-    div1 = playerOrder.length;
-    div2 = playerOrder.length;
-  } else if (playerOrder.length <= 8) {
-    // divide the players into two groups, with size preference given to the second group.
-    div1 = Math.floor(playerOrder.length / 2);
-    div2 = playerOrder.length;
-  } else {
-    div1 = Math.floor(playerOrder.length / 3);
-    div2 = Math.floor((playerOrder.length * 2) / 3);
-  }
-
   if (props.showVotes && !isPlayingVoteAnimation) {
     setIsPlayingVoteAnimation(true);
     setupVoteAnimation();
@@ -368,13 +300,6 @@ export default function PlayerDisplay(
     resetVoteAnimation();
   }
 
-  return (
-    <div id="player-display">
-      <div id="player-display-container">{renderPlayer(0, div1)}</div>
-      <div id="player-display-container">{renderPlayer(div1, div2)}</div>
-      <div id="player-display-container">
-        {renderPlayer(div2, playerOrder.length)}
-      </div>
-    </div>
-  );
+  const busyPlayers = getBusyPlayerSet();
+  return <ul className="players">{getPlayerOrder().map(renderPlayer)}</ul>;
 }

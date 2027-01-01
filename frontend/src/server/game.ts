@@ -41,6 +41,24 @@ export type GamePlayer = {
 
 export const isFascist = (player: GamePlayer) => player.identity !== Role.LIBERAL;
 
+/** In small games, the only fascist knows who Hitler is. */
+export const doFascistsKnowHitler = (playerCount: number) => playerCount <= 6;
+
+/**
+ * Whether a player knows who another player is from the start of the game.
+ * Hitler knows all fascists and the fascists know each other, but in bigger
+ * games they do not know which of the others is Hitler.
+ */
+export const knowsIdentity = (
+  me: GamePlayer,
+  other: GamePlayer,
+  playerCount: number
+) =>
+  me === other ||
+  (isFascist(me) &&
+    (other.identity === Role.FASCIST ||
+      (other.identity === Role.HITLER && doFascistsKnowHitler(playerCount))));
+
 /** A random integer in [0, max), from the browser's cryptographic generator. */
 export function randomInt(max: number): number {
   const limit = Math.floor(0x100000000 / max) * max;

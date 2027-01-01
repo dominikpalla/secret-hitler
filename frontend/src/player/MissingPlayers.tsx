@@ -1,6 +1,5 @@
 import React, { ReactElement } from "react";
 import { GameState, SendWSCommand, WSCommandType } from "../types";
-import "./MissingPlayers.css";
 
 type MissingPlayersProps = {
   gameState: GameState;
@@ -9,21 +8,26 @@ type MissingPlayersProps = {
 };
 
 /**
- * Lists the players who lost their connection. They can always return; until
- * then, the host may let a bot play for them.
+ * Lists the players who left the page or lost their connection. They can always
+ * return; until then, the host may let a bot play for them.
  */
 export default function MissingPlayers(
   props: MissingPlayersProps
 ): ReactElement | null {
-  const { missing, replaced } = props.gameState;
-  if (missing.length + replaced.length === 0) {
+  const { missing, replaced, players } = props.gameState;
+  const isAlive = (name: string) => players[name] && players[name].alive;
+  const waiting = missing.filter(isAlive);
+  const standIns = replaced.filter(isAlive);
+  if (waiting.length + standIns.length === 0) {
     return null;
   }
   return (
-    <div id={"missing-players"}>
-      {missing.map((name) => (
-        <p key={name}>
-          {name} is disconnected. They can return at any time.
+    <section id="missing-players">
+      {waiting.map((name) => (
+        <div key={name}>
+          <p>
+            <b>{name}</b> teď není ve hře. Vrátit se může kdykoli.
+          </p>
           {props.isHost && (
             <button
               onClick={() =>
@@ -33,14 +37,18 @@ export default function MissingPlayers(
                 })
               }
             >
-              LET A BOT PLAY
+              Nechat hrát bota
             </button>
           )}
-        </p>
+        </div>
       ))}
-      {replaced.map((name) => (
-        <p key={name}>A bot is playing for {name} until they return.</p>
+      {standIns.map((name) => (
+        <div key={name}>
+          <p>
+            <b>{name}</b>: do návratu hraje bot.
+          </p>
+        </div>
       ))}
-    </div>
+    </section>
   );
 }

@@ -1,7 +1,6 @@
 import React, { Component } from "react";
-import "./App.css";
-import "./Lobby.css";
 import "./fonts.css";
+import "./theme.css";
 import MaxLengthTextField from "./util/MaxLengthTextField";
 import CustomAlert from "./custom-alert/CustomAlert";
 import RoleAlert from "./custom-alert/RoleAlert";
@@ -15,7 +14,6 @@ import {
   PARAM_STATE,
   STATE_CHANCELLOR_NOMINATION,
   STATE_CHANCELLOR_VOTING,
-  PARAM_PRESIDENT,
   STATE_LEGISLATIVE_PRESIDENT,
   STATE_LEGISLATIVE_CHANCELLOR,
   PARAM_PACKET_TYPE,
@@ -59,21 +57,16 @@ import {
 import ButtonPrompt from "./custom-alert/ButtonPrompt";
 import PeekPrompt from "./custom-alert/PeekPrompt";
 import InvestigationAlert from "./custom-alert/InvestigationAlert";
-import Deck from "./board/Deck";
-import PlayerPolicyStatus from "./util/PlayerPolicyStatus";
-
-import VictoryFascistHeader from "./assets/victory-fascist-header.png";
-import VictoryLiberalHeader from "./assets/victory-liberal-header.png";
+import Face, { defaultPortrait } from "./art/face";
+import { Emblem, MaskedFace } from "./art/art";
 import IconSelection from "./custom-alert/IconSelection";
-import HelmetMetaData from "./util/HelmetMetaData";
-import { defaultPortrait } from "./assets";
 import Player from "./player/Player";
 import LoginPageContent from "./LoginPageContent";
 import Cookies from "js-cookie";
-import AnnouncementBox from "./util/AnnouncementBox";
 import {
   GameState,
   LobbyState,
+  PolicyType,
   Role,
   ServerRequestPayload,
   WSCommandType,
@@ -91,6 +84,8 @@ import { loadSession, saveSession } from "./server/storage";
 import { keepScreenOn } from "./util/wakeLock";
 import InstallApp from "./util/InstallApp";
 import MissingPlayers from "./player/MissingPlayers";
+import RolePanel from "./player/RolePanel";
+import { isVictoryState } from "./utils";
 
 const EVENT_BAR_FADE_OUT_DURATION = 500;
 const CUSTOM_ALERT_FADE_DURATION = 1000;
@@ -120,6 +115,7 @@ const DEFAULT_GAME_STATE: GameState = {
   icon: {},
   missing: [],
   replaced: [],
+  bots: [],
 };
 
 const COOKIE_NAME = "name";
@@ -139,12 +135,13 @@ type AppState = {
   joinName: string;
   joinLobby: string;
   joinError: string;
-  createLobbyName: string;
   createLobbyError: string;
   name: string;
   lobby: string;
   lobbyFromURL: boolean;
   usernames: string[];
+  /** Members of the lobby who are not looking at the game right now. */
+  missing: string[];
   icons: { [key: string]: string };
   gameState: GameState;
   /* Stores the last gameState[PARAM_STATE] value to check for changes. */
@@ -172,12 +169,12 @@ const defaultAppState: AppState = {
   joinName: "",
   joinLobby: "",
   joinError: "",
-  createLobbyName: "",
   createLobbyError: "",
   name: "P1",
   lobby: "AAAAAA",
   lobbyFromURL: false,
   usernames: [],
+  missing: [],
   icons: {},
   gameState: DEFAULT_GAME_STATE,
   lastState: {},
@@ -192,7 +189,7 @@ const defaultAppState: AppState = {
   alertContent: <div />,
   showEventBar: false,
   eventBarMessage: "",
-  statusBarText: "---",
+  statusBarText: "Hra začíná.",
   allAnimationsFinished: true,
   connectionNotice: "",
 };
@@ -218,7 +215,6 @@ class App extends Component<{}, AppState> {
       ...defaultAppState,
       joinName: name || "",
       joinLobby: lobby || "",
-      createLobbyName: name || "",
     };
 
     // These are necessary for handling class fields safely (ex: websocket)
@@ -251,7 +247,9 @@ class App extends Component<{}, AppState> {
    */
   async tryResumeSession() {
     const session = loadSession();
-    const linkedLobby = new URLSearchParams(window.location.search).get("lobby");
+    const linkedLobby = new URLSearchParams(window.location.search).get(
+      "lobby"
+    );
     if (
       !session ||
       (linkedLobby && linkedLobby.toUpperCase() !== session.lobby) ||
@@ -290,7 +288,6 @@ class App extends Component<{}, AppState> {
       joinName: "",
       joinLobby: "",
       joinError: "",
-      createLobbyName: "",
       createLobbyError: "",
       connectionNotice: "",
     });
@@ -312,7 +309,6 @@ class App extends Component<{}, AppState> {
       joinName: this.state.name,
       joinLobby: this.state.lobby,
       joinError: error,
-      createLobbyName: this.state.name,
       connectionNotice: "",
       gameState: DEFAULT_GAME_STATE,
     });
@@ -326,6 +322,7 @@ class App extends Component<{}, AppState> {
       case PACKET_LOBBY:
         this.setState({
           usernames: message[PARAM_USERNAMES],
+          missing: message.missing,
           icons: message[PARAM_ICON],
           page: PAGE.LOBBY,
           gameState: DEFAULT_GAME_STATE,
@@ -397,16 +394,6 @@ class App extends Component<{}, AppState> {
     });
   };
 
-  /**
-   * Updates the Name field under Create Lobby.
-   * @param text the text to update the text field to.
-   */
-  updateCreateLobbyName = (text: string) => {
-    this.setState({
-      createLobbyName: text,
-    });
-  };
-
   shouldJoinButtonBeEnabled() {
     return (
       this.state.joinLobby.length === LOBBY_CODE_LENGTH &&
@@ -415,7 +402,7 @@ class App extends Component<{}, AppState> {
   }
 
   shouldCreateLobbyButtonBeEnabled() {
-    return this.state.createLobbyName.length !== 0;
+    return this.state.joinName.length !== 0;
   }
 
   /**
@@ -423,14 +410,13 @@ class App extends Component<{}, AppState> {
    */
   onClickJoin = async () => {
     const { joinName, joinLobby } = this.state;
-    this.setState({ joinError: "Connecting..." });
+    this.setState({ joinError: "Připojuji se…", createLobbyError: "" });
     let status: LoginStatus;
     try {
       status = await checkLogin(joinName, joinLobby);
     } catch {
       this.setState({
-        joinError:
-          "The lobby could not be reached. Please check your connection and try again.",
+        joinError: "Lobby neodpovídá. Zkontroluj připojení a zkus to znovu.",
       });
       return;
     }
@@ -448,8 +434,8 @@ class App extends Component<{}, AppState> {
    * Creates a new lobby in this browser and then connects to it.
    */
   onClickCreateLobby = async () => {
-    const name = this.state.createLobbyName;
-    this.setState({ createLobbyError: "Connecting..." });
+    const name = this.state.joinName;
+    this.setState({ joinError: "", createLobbyError: "Zakládám lobby…" });
     try {
       const lobby = await createLobby();
       this.openWebSocket(name, lobby);
@@ -463,87 +449,68 @@ class App extends Component<{}, AppState> {
 
   renderLoginPage() {
     return (
-      <div className="App">
-        <header className="App-header">SECRET-HITLER.ONLINE</header>
-        <br />
-        <div style={{ textAlign: "center" }}>
-          {/** TODO: Add reusable announcement component. 
-                    <div style={{backgroundColor: "#222222", width: "50vmin", margin: "0 auto", padding: "20px"}}>
-                        <p>
-                            Hello! Secret Hitler Online is currently undergoing some maintenance.
-                            Sorry for the interruption and please check back in in a few hours! -Shrimp
-                        </p>
-                        <p style={{fontStyle: "italic", fontSize: "calc(8px + 1vmin)"}}>(DATE TIME PM PT)</p>
+      <main className="page narrow">
+        <div className="lineup" aria-hidden="true">
+          {["p1", "p2"].map((icon) => (
+            <Face key={icon} icon={icon} />
+          ))}
+          <MaskedFace />
+          {["p8", "p3"].map((icon) => (
+            <Face key={icon} icon={icon} />
+          ))}
+        </div>
+        <p className="lead">Jeden z vás je Hitler. Najdete ho včas?</p>
 
-                    </div>
-                    */}
-          <h2>JOIN A GAME</h2>
+        <MaxLengthTextField
+          label="Tvoje jméno"
+          onChange={this.updateJoinName}
+          value={this.state.joinName}
+          maxLength={12}
+          placeholder="Jak ti máme říkat"
+        />
+        <form
+          className="join"
+          onSubmit={(event) => {
+            event.preventDefault();
+            this.onClickJoin();
+          }}
+        >
           <MaxLengthTextField
-            label={"Lobby"}
+            label="Kód lobby"
             onChange={this.updateJoinLobby}
             value={this.state.joinLobby}
             maxLength={LOBBY_CODE_LENGTH}
-            showCharCount={false}
-            forceUpperCase={true}
+            isCode={true}
+            placeholder="ABCD"
           />
-
-          <MaxLengthTextField
-            label={"Your Name"}
-            onChange={this.updateJoinName}
-            value={this.state.joinName}
-            maxLength={12}
-          />
-          <p id={"errormessage"}>{this.state.joinError}</p>
           <button
-            onClick={this.onClickJoin}
+            type="submit"
+            className="primary"
             disabled={!this.shouldJoinButtonBeEnabled()}
           >
-            JOIN
+            Připojit se
           </button>
-        </div>
-        <br />
-        <div>
-          <h2>CREATE A LOBBY</h2>
-          <MaxLengthTextField
-            label={"Your Name"}
-            onChange={this.updateCreateLobbyName}
-            value={this.state.createLobbyName}
-            maxLength={12}
-          />
-          <p id={"errormessage"}>{this.state.createLobbyError}</p>
-          <button
-            onClick={this.onClickCreateLobby}
-            disabled={!this.shouldCreateLobbyButtonBeEnabled()}
-          >
-            CREATE LOBBY
-          </button>
-        </div>
+        </form>
+        <p className="error" role="alert">
+          {this.state.joinError}
+        </p>
+
+        <p className="or">nebo</p>
+        <button
+          onClick={this.onClickCreateLobby}
+          disabled={!this.shouldCreateLobbyButtonBeEnabled()}
+        >
+          Založit lobby
+        </button>
+        <p className="error" role="alert">
+          {this.state.createLobbyError}
+        </p>
+        <p className="muted">
+          Hrát můžeš i sólo: do pěti hráčů doplní volná místa boti.
+        </p>
         <InstallApp />
-        <AnnouncementBox>
-          <h2>Announcing: BOTS!</h2>
-          <p>
-            You can now start games with only 1-4 players; extra spots will be
-            filled by bots.
-          </p>
-          <p>
-            Bots are still in beta, so{" "}
-            <a
-              href={
-                "https://github.com/ShrimpCryptid/Secret-Hitler-Online/issues/44"
-              }
-              target={"_blank"}
-              rel="noreferrer"
-            >
-              leave feedback on GitHub!
-            </a>
-          </p>
-          <p style={{ fontStyle: "italic", fontSize: "calc(8px + 1vmin)" }}>
-            (Please be nice, they are trying their best.)
-          </p>
-        </AnnouncementBox>
-        <br />
         <LoginPageContent />
-      </div>
+      </main>
     );
   }
 
@@ -552,23 +519,19 @@ class App extends Component<{}, AppState> {
   /////////////////// Lobby Page
   //<editor-fold desc="Lobby Page">
 
-  /**
-   * Renders the playerlist as a sequence of paragraph tags.
-   * Written as "{@literal <p>} - {@code username} {@literal </p>}".
-   */
   renderPlayerList() {
-    return this.state.usernames.map((name: string, i: number) => {
-      return (
+    return this.state.usernames.map((name: string, i: number) => (
+      <li key={name}>
         <Player
-          key={i}
-          name={i === 0 ? name + " [Host]" : name}
-          showRole={false}
+          name={name}
           icon={this.state.icons[name]}
-          isBusy={this.state.icons[name] === defaultPortrait}
-          highlight={name === this.state.name}
+          isUser={name === this.state.name}
+          presence={this.state.missing.includes(name) ? "away" : "here"}
+          office={i === 0 ? "zakladatel" : undefined}
+          officeClass="president"
         />
-      );
-    });
+      </li>
+    ));
   }
 
   onClickChangeIcon() {
@@ -619,8 +582,8 @@ class App extends Component<{}, AppState> {
 
   onClickLeaveLobby() {
     const question = this.websocket?.isHost
-      ? "The game runs in your browser. Close the lobby for everyone?"
-      : "Do you want to leave the lobby?";
+      ? "Hra běží v tvém prohlížeči. Opravdu ji ukončit všem?"
+      : "Opravdu chceš odejít?";
     if (window.confirm(question)) {
       this.websocket?.leave();
       this.returnToLogin("");
@@ -628,14 +591,14 @@ class App extends Component<{}, AppState> {
   }
 
   onClickCopy() {
-    const text = document.getElementById("linkText");
+    const text = document.getElementById("linkText") as HTMLInputElement | null;
     if (text === null) {
       return;
     }
-    (text as HTMLTextAreaElement).select();
-    (text as HTMLTextAreaElement).setSelectionRange(0, 999999);
+    text.select();
+    text.setSelectionRange(0, 999999);
     document.execCommand("copy");
-    this.showSnackBar("Copied!");
+    this.showSnackBar("Odkaz je ve schránce.");
   }
 
   showSnackBar(message: string) {
@@ -656,43 +619,24 @@ class App extends Component<{}, AppState> {
 
   renderLobbyPage() {
     // The first player in the lobby is counted as the VIP.
-    let isVIP =
+    const isVIP =
       this.state.usernames.length > 0 &&
       this.state.usernames[0] === this.state.name;
+    const areIconsChosen = this.shouldStartGameBeEnabled();
     return (
-      <div className="App">
-        <header className="App-header">SECRET-HITLER.ONLINE</header>
-
+      <>
         <CustomAlert show={this.state.showAlert}>
           {this.state.alertContent}
         </CustomAlert>
 
-        <div
-          style={{ textAlign: "left", marginLeft: "20px", marginRight: "20px" }}
-        >
-          <div style={{ display: "flex", flexDirection: "row" }}>
-            <h2>LOBBY CODE: </h2>
-            <h2
-              style={{ marginLeft: "5px", color: "var(--textColorHighlight)" }}
-            >
-              {this.state.lobby}
-            </h2>
-          </div>
-
-          <p style={{ marginBottom: "2px" }}>
-            Copy and share this link to invite other players.
-          </p>
-          <div
-            style={{
-              textAlign: "left",
-              display: "flex",
-              flexDirection: "row",
-              alignItems: "center",
-            }}
-          >
-            <textarea
+        <main className="page lobby">
+          <section className="invite">
+            <p className="muted">Kód lobby</p>
+            <p id="lobby-code">{this.state.lobby}</p>
+            <input
               id="linkText"
               readOnly={true}
+              aria-label="Odkaz do lobby"
               value={
                 window.location.origin +
                 window.location.pathname +
@@ -700,69 +644,53 @@ class App extends Component<{}, AppState> {
                 this.state.lobby
               }
             />
-            <button onClick={this.onClickCopy}>COPY</button>
-          </div>
+            <button onClick={this.onClickCopy}>Zkopírovat pozvánku</button>
+          </section>
 
-          <div id={"lobby-lower-container"}>
-            <div id={"lobby-player-area-container"}>
-              <div id={"lobby-player-text-choose-container"}>
-                <p id={"lobby-player-count-text"}>
-                  Players ({this.state.usernames.length}/10)
-                </p>
-                <button
-                  id={"lobby-change-icon-button"}
-                  onClick={this.onClickChangeIcon}
-                >
-                  CHANGE ICON
-                </button>
-              </div>
-              <div id={"lobby-player-container"}>{this.renderPlayerList()}</div>
-            </div>
+          <section>
+            <h2 id="lobby-player-count-text">
+              Hráči <span>({this.state.usernames.length}/10)</span>
+            </h2>
+            <ul className="players">{this.renderPlayerList()}</ul>
+            <button
+              id="lobby-change-icon-button"
+              onClick={this.onClickChangeIcon}
+            >
+              Změnit podobu
+            </button>
+          </section>
 
-            <div id={"lobby-button-container"}>
-              {!isVIP && (
-                <p id={"lobby-vip-text"}>Only the VIP can start the game.</p>
-              )}
+          <section className="lobby-actions">
+            {isVIP ? (
               <button
+                className="primary"
                 onClick={this.onClickStartGame}
-                disabled={!isVIP || !this.shouldStartGameBeEnabled()}
+                disabled={!areIconsChosen}
               >
-                START GAME
+                Začít hru
               </button>
-              <button onClick={this.onClickLeaveLobby}>LEAVE LOBBY</button>
-            </div>
-            <div id={"lobby-text-container"}>
-              <p id={"lobby-about-text"}>
-                <a
-                  href={
-                    "https://github.com/ShrimpCryptid/Secret-Hitler-Online/blob/main/README.md"
-                  }
-                  target={"_blank"}
-                  rel="noopener noreferrer"
-                >
-                  About this project
-                </a>
+            ) : (
+              <p>Hru spustí zakladatel.</p>
+            )}
+            <button onClick={this.onClickLeaveLobby}>Odejít</button>
+            {!areIconsChosen && (
+              <p className="muted">Čeká se, až si všichni vyberou podobu.</p>
+            )}
+            {this.state.usernames.length < 5 && (
+              <p className="muted">Do pěti hráčů doplní volná místa boti.</p>
+            )}
+            {isVIP && (
+              <p className="muted">
+                Hra běží v tvém prohlížeči. Když ho dáš do pozadí, ostatním se
+                zastaví, dokud se nevrátíš.
               </p>
-              <br />
-              <p id={"lobby-warning-text"}>
-                You can report bugs on the{" "}
-                <a
-                  href={
-                    "https://github.com/ShrimpCryptid/Secret-Hitler-Online/issues"
-                  }
-                  rel="noopener noreferrer"
-                  target={"_blank"}
-                >
-                  Issues page.
-                </a>
-              </p>
-            </div>
-          </div>
+            )}
+          </section>
+        </main>
+        <div id="snackbar" role="status">
+          {this.state.snackbarMessage}
         </div>
-        <div style={{ textAlign: "center" }}>
-          <div id="snackbar">{this.state.snackbarMessage}</div>
-        </div>
-      </div>
+      </>
     );
   }
 
@@ -775,10 +703,11 @@ class App extends Component<{}, AppState> {
     if (name === newState.targetUser) {
       this.queueAlert(
         <ButtonPrompt
-          label={"YOU HAVE BEEN EXECUTED"}
+          label={"Právě tě popravili"}
           headerText={
-            "Executed players may not speak, vote, or run for office. You should not reveal your identity to the group."
+            "Po smrti nemluvíš, nehlasuješ ani nekandiduješ. Svoji roli ostatním neprozrazuj."
           }
+          buttonText={"Rozumím"}
           buttonOnClick={this.hideAlertAndFinish}
         />,
         false
@@ -786,18 +715,19 @@ class App extends Component<{}, AppState> {
     } else {
       this.queueAlert(
         <ButtonPrompt
-          label={"EXECUTION RESULTS"}
+          label={"Poprava"}
           footerText={
             newState.targetUser +
-            " has been executed. They may no longer speak, vote, or run for office."
+            ": po smrti. Už nesmí mluvit, hlasovat ani kandidovat."
           }
           buttonOnClick={this.hideAlertAndFinish}
-          buttonText={"OKAY"}
+          buttonText={"Rozumím"}
         >
           <PlayerDisplay
             user={name}
             gameState={newState}
             showRoles={false}
+            showLabels={false}
             playerDisabledFilter={DISABLE_EXECUTED_PLAYERS}
             players={[newState.targetUser!]}
           />
@@ -890,7 +820,7 @@ class App extends Component<{}, AppState> {
         this.queueAlert(
           <PolicyEnactedAlert
             hideAlert={this.hideAlertAndFinish}
-            policyType={newState.lastPolicy}
+            policyType={newState.lastPolicy as PolicyType}
           />
         );
       }
@@ -919,7 +849,6 @@ class App extends Component<{}, AppState> {
             // If the game has just started (everything in default state), show the player's role.
             this.queueAlert(
               <RoleAlert
-                role={newState.players[this.state.name].id}
                 gameState={newState}
                 name={name}
                 onClick={() => {
@@ -930,9 +859,9 @@ class App extends Component<{}, AppState> {
             );
           }
 
-          this.queueEventUpdate("CHANCELLOR NOMINATION");
+          this.queueEventUpdate("Návrh kancléře");
           this.queueStatusMessage(
-            "Waiting for president to nominate a chancellor."
+            `Prezident vybírá kancléře: ${newState.president}.`
           );
 
           if (isPresident) {
@@ -946,8 +875,8 @@ class App extends Component<{}, AppState> {
 
         case STATE_CHANCELLOR_VOTING:
           this.setState({ statusBarText: "" });
-          this.queueEventUpdate("VOTING");
-          this.queueStatusMessage("Waiting for all players to vote.");
+          this.queueEventUpdate("Hlasování");
+          this.queueStatusMessage("Čeká se, až všichni odhlasují.");
           // Check if the player is dead or has already voted-- if so, do not show the voting prompt.
           if (
             newState.players[name][PLAYER_IS_ALIVE] &&
@@ -968,12 +897,12 @@ class App extends Component<{}, AppState> {
         case STATE_LEGISLATIVE_PRESIDENT:
           // The vote completed, so show the votes.
           this.addAnimationToQueue(() => this.showVotes(newState));
-          this.queueEventUpdate("LEGISLATIVE SESSION");
+          this.queueEventUpdate("Projednávání zákonů");
 
           // TODO: Animate cards being pulled from the draw deck for all users.
 
           this.queueStatusMessage(
-            "Waiting for the president to choose a policy to discard."
+            `Prezident odhazuje jeden ze tří zákonů: ${newState.president}.`
           );
 
           if (isPresident) {
@@ -992,7 +921,7 @@ class App extends Component<{}, AppState> {
 
         case STATE_LEGISLATIVE_CHANCELLOR:
           this.queueStatusMessage(
-            "Waiting for the chancellor to choose a policy to enact."
+            `Kancléř vybírá ze dvou zákonů: ${newState.chancellor}.`
           );
           if (isChancellor) {
             if (!newState.chancellorChoices) {
@@ -1017,7 +946,7 @@ class App extends Component<{}, AppState> {
 
         case STATE_LEGISLATIVE_PRESIDENT_VETO:
           this.queueStatusMessage(
-            "Chancellor has motioned to veto the agenda. Waiting for the president to decide."
+            `Kancléř navrhuje veto. Rozhoduje prezident: ${newState.president}.`
           );
           if (isPresident) {
             this.queueAlert(
@@ -1031,7 +960,10 @@ class App extends Component<{}, AppState> {
           break;
 
         case STATE_PP_PEEK:
-          this.queueEventUpdate("PRESIDENTIAL POWER");
+          this.queueEventUpdate("Pravomoc prezidenta");
+          this.queueStatusMessage(
+            "Nahlédnutí: prezident si prohlíží tři vrchní zákony."
+          );
           if (isPresident) {
             if (!newState.peek) {
               throw new Error("Peek policies not found.");
@@ -1043,49 +975,38 @@ class App extends Component<{}, AppState> {
               />,
               true
             );
-          } else {
-            this.queueStatusMessage(
-              "Peek: President is previewing the next 3 policies."
-            );
           }
           break;
 
         case STATE_PP_ELECTION:
-          this.queueEventUpdate("PRESIDENTIAL POWER");
+          this.queueEventUpdate("Pravomoc prezidenta");
+          this.queueStatusMessage(
+            "Zvláštní volba: prezident vybírá svého nástupce."
+          );
           if (isPresident) {
             this.queueAlert(
               SelectSpecialElectionPrompt(name, newState, this.sendWSCommand)
-            );
-          } else {
-            this.queueStatusMessage(
-              "Special Election: President is choosing the next president."
             );
           }
           break;
 
         case STATE_PP_EXECUTION:
-          this.queueEventUpdate("PRESIDENTIAL POWER");
+          this.queueEventUpdate("Pravomoc prezidenta");
+          this.queueStatusMessage("Poprava: prezident vybírá, kdo zemře.");
           if (isPresident) {
             this.queueAlert(
               SelectExecutionPrompt(name, newState, this.sendWSCommand),
               true
             );
-          } else {
-            this.queueStatusMessage(
-              "Execution: President is choosing a player to execute."
-            );
           }
           break;
 
         case STATE_PP_INVESTIGATE:
-          this.queueEventUpdate("PRESIDENTIAL POWER");
+          this.queueEventUpdate("Pravomoc prezidenta");
+          this.queueStatusMessage("Prověrka: prezident vybírá, koho prověří.");
           if (isPresident) {
             this.queueAlert(
               SelectInvestigationPrompt(name, newState, this.sendWSCommand)
-            );
-          } else {
-            this.queueStatusMessage(
-              "Investigation: President is choosing a player to investigate."
             );
           }
           break;
@@ -1095,18 +1016,14 @@ class App extends Component<{}, AppState> {
           switch (newState.lastState) {
             case STATE_PP_ELECTION:
               if (!isPresident) {
-                console.log("Special Election Alert: " + newState.targetUser);
                 this.queueAlert(
                   <ButtonPrompt
-                    label={"SPECIAL ELECTION"}
+                    label={"Zvláštní volba"}
                     footerText={
-                      newState[PARAM_PRESIDENT] +
-                      " has chosen " +
-                      newState.targetUser +
-                      " to be the next president." +
-                      "\nThe normal presidential order will resume after the next round."
+                      `Příštím prezidentem bude ${newState.targetUser}. ` +
+                      "Potom se pokračuje v původním pořadí."
                     }
-                    buttonText={"OKAY"}
+                    buttonText={"Rozumím"}
                     buttonOnClick={this.hideAlertAndFinish}
                   >
                     <PlayerDisplay
@@ -1128,18 +1045,14 @@ class App extends Component<{}, AppState> {
               if (!isPresident) {
                 let isTarget = newState.targetUser === name;
                 let footerText = isTarget
-                  ? `You have been investigated by ${newState[PARAM_PRESIDENT]}. The president now knows your party affiliation.`
-                  : `${newState.targetUser} has been investigated by ${newState[PARAM_PRESIDENT]}. The president now knows their party affiliation.`;
+                  ? `Prezident tě prověřuje. ${newState.president} teď zná tvoji stranu.`
+                  : `${newState.president} teď ví, ke které straně patří ${newState.targetUser}.`;
                 this.queueAlert(
                   <ButtonPrompt
-                    label={"INVESTIGATION RESULTS"}
-                    // If target: You have been investigated by [President Name].
-                    //            The president now knows your party affiliation.
-                    // If not target: [Target Name] has been investigated by [President Name].
-                    //                The president now knows their party affiliation.
+                    label={"Prověrka"}
                     footerText={footerText}
                     buttonOnClick={this.hideAlertAndFinish}
-                    buttonText={"OKAY"}
+                    buttonText={"Rozumím"}
                   >
                     <PlayerDisplay
                       user={name}
@@ -1166,7 +1079,9 @@ class App extends Component<{}, AppState> {
           }
 
           this.queueStatusMessage(
-            "Waiting for the president to end their term."
+            isPresident
+              ? "Jsi prezident. Až si všechno řeknete, ukonči kolo."
+              : `Čeká se, až prezident ukončí kolo: ${newState.president}.`
           );
           break;
 
@@ -1196,65 +1111,41 @@ class App extends Component<{}, AppState> {
             }
           });
 
-          let victoryMessage: string,
-            messageClass: string,
-            headerImage: string,
-            headerAlt: string;
-          let players: string[] = [];
-          let state = newState.state;
-          let fascistVictoryPolicy = state === STATE_FASCIST_VICTORY_POLICY;
-          let fascistVictoryElection = state === STATE_FASCIST_VICTORY_ELECTION;
-          let liberalVictoryPolicy = state === STATE_LIBERAL_VICTORY_POLICY;
-          let liberalVictoryExecution =
-            state === STATE_LIBERAL_VICTORY_EXECUTION;
-
-          if (fascistVictoryElection || fascistVictoryPolicy) {
-            players = fascistPlayers.concat(liberalPlayers);
-            headerImage = VictoryFascistHeader;
-            headerAlt = "Fascist Victory, written in red with a skull icon.";
-            messageClass = "highlight";
-            if (fascistVictoryPolicy) {
-              victoryMessage = "Fascists successfully passed six policies!";
-            } else if (fascistVictoryElection) {
-              victoryMessage =
-                "Fascists successfully elected Hitler as chancellor!";
-            }
-          } else {
-            players = liberalPlayers.concat(fascistPlayers);
-            headerImage = VictoryLiberalHeader;
-            headerAlt = "Liberal Victory, written in blue with a dove icon.";
-            messageClass = "highlight-blue";
-            if (liberalVictoryPolicy) {
-              victoryMessage = "Liberals successfully passed five policies!";
-            } else if (liberalVictoryExecution) {
-              victoryMessage = "Liberals successfully executed Hitler!";
-            }
-          }
-          if (DEBUG) {
-            console.log("Player ordering: " + players);
-          }
+          const didFascistsWin =
+            state === LobbyState.FASCIST_VICTORY_ELECTION ||
+            state === LobbyState.FASCIST_VICTORY_POLICY;
+          const players = didFascistsWin
+            ? fascistPlayers.concat(liberalPlayers)
+            : liberalPlayers.concat(fascistPlayers);
+          const victoryMessages: Record<string, string> = {
+            [STATE_FASCIST_VICTORY_POLICY]: "Fašisté prosadili šest zákonů.",
+            [STATE_FASCIST_VICTORY_ELECTION]: `Hitler se stal kancléřem: ${newState.chancellor}.`,
+            [STATE_LIBERAL_VICTORY_POLICY]: "Liberálové prosadili pět zákonů.",
+            [STATE_LIBERAL_VICTORY_EXECUTION]: `Liberálové popravili Hitlera: ${newState.targetUser}.`,
+          };
           this.addAnimationToQueue(() => {
             this.setState({
               alertContent: (
                 <ButtonPrompt
-                  renderLabel={() => {
-                    return (
-                      <>
-                        <img
-                          src={headerImage}
-                          alt={headerAlt}
-                          id={"victory-header"}
-                        />
-                        <p
-                          style={{ textAlign: "center" }}
-                          className={messageClass}
-                        >
-                          {victoryMessage}
-                        </p>
-                      </>
-                    );
-                  }}
-                  buttonText={"RETURN TO LOBBY"}
+                  renderLabel={() => (
+                    <div
+                      id="victory-header"
+                      className={didFascistsWin ? "fascist" : "liberal"}
+                    >
+                      <Emblem
+                        role={didFascistsWin ? Role.FASCIST : Role.LIBERAL}
+                      />
+                      <div>
+                        <h2>
+                          {didFascistsWin
+                            ? "Vyhráli fašisté"
+                            : "Vyhráli liberálové"}
+                        </h2>
+                        <p>{victoryMessages[newState.state]}</p>
+                      </div>
+                    </div>
+                  )}
+                  buttonText={"Zpět do lobby"}
                   buttonOnClick={() => {
                     this.openWebSocket(this.state.name, this.state.lobby);
                     this.hideAlertAndFinish();
@@ -1377,7 +1268,7 @@ class App extends Component<{}, AppState> {
   }
 
   showVotes(newState: GameState) {
-    this.setState({ statusBarText: "Tallying votes..." });
+    this.setState({ statusBarText: "Sčítají se hlasy…" });
     this.addAnimationStep(() => {
       this.setState({ showVotes: true });
     }, 1000);
@@ -1395,11 +1286,11 @@ class App extends Component<{}, AppState> {
     this.addAnimationStep(() => {
       if (yesVotes > noVotes) {
         this.setState({
-          statusBarText: yesVotes + " - " + noVotes + ": Vote passed",
+          statusBarText: `Vláda prošla, ${yesVotes} : ${noVotes}.`,
         });
       } else {
         this.setState({
-          statusBarText: yesVotes + " - " + noVotes + ": Vote failed",
+          statusBarText: `Vláda neprošla, ${yesVotes} : ${noVotes}.`,
         });
       }
     }, 2000);
@@ -1506,10 +1397,13 @@ class App extends Component<{}, AppState> {
    * Renders the game page.
    */
   renderGamePage() {
+    const { gameState, name } = this.state;
+    const canEndTerm =
+      gameState.state === LobbyState.POST_LEGISLATIVE &&
+      name === gameState.president &&
+      this.state.allAnimationsFinished;
     return (
-      <div className="App" style={{ textAlign: "center" }}>
-        <header className="App-header">SECRET-HITLER.ONLINE</header>
-
+      <>
         <CustomAlert show={this.state.showAlert}>
           {this.state.alertContent}
         </CustomAlert>
@@ -1519,90 +1413,56 @@ class App extends Component<{}, AppState> {
           message={this.state.eventBarMessage}
         />
 
-        <div style={{ backgroundColor: "var(--backgroundDark)" }}>
-          <PlayerDisplay
-            gameState={this.state.gameState}
-            user={this.state.name}
-            showVotes={this.state.showVotes}
-            showBusy={this.state.allAnimationsFinished} // Only show busy when there isn't an active animation.
-            playerDisabledFilter={DISABLE_EXECUTED_PLAYERS}
-          />
-        </div>
-
-        <StatusBar>{this.state.statusBarText}</StatusBar>
-
-        <MissingPlayers
-          gameState={this.state.gameState}
-          isHost={!!this.websocket?.isHost}
-          sendWSCommand={this.sendWSCommand}
-        />
-
-        <div style={{ display: "inline-block" }}>
-          <div
-            id={"Board Layout"}
-            style={{
-              alignItems: "center",
-              display: "flex",
-              flexDirection: "column",
-              margin: "10px auto",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "row",
-                alignItems: "center",
-                marginTop: "15px",
-              }}
-            >
-              <Deck cardCount={this.state.drawDeckSize} deckType={"DRAW"} />
-
-              <div style={{ margin: "auto auto" }}>
+        <main className="page game">
+          <div className="people">
+            <StatusBar text={this.state.statusBarText} isMine={canEndTerm}>
+              {canEndTerm && (
                 <button
-                  disabled={
-                    this.state.gameState[PARAM_STATE] !==
-                      STATE_POST_LEGISLATIVE ||
-                    this.state.name !== this.state.gameState[PARAM_PRESIDENT]
+                  id="end-term"
+                  className="primary"
+                  onClick={() =>
+                    this.sendWSCommand({ command: WSCommandType.END_TERM })
                   }
-                  onClick={() => {
-                    this.sendWSCommand({ command: WSCommandType.END_TERM });
-                  }}
                 >
-                  {" "}
-                  END TERM
+                  Ukončit kolo
                 </button>
-
-                <PlayerPolicyStatus
-                  numFascistPolicies={this.state.fascistPolicies}
-                  numLiberalPolicies={this.state.liberalPolicies}
-                  playerCount={this.state.gameState.playerOrder.length}
-                />
-              </div>
-
-              <Deck
-                cardCount={this.state.discardDeckSize}
-                deckType={"DISCARD"}
-              />
-            </div>
-
-            <Board
-              numPlayers={this.state.gameState.playerOrder.length}
-              numFascistPolicies={this.state.fascistPolicies}
-              numLiberalPolicies={this.state.liberalPolicies}
-              electionTracker={this.state.electionTracker}
+              )}
+            </StatusBar>
+            <PlayerDisplay
+              gameState={gameState}
+              user={name}
+              showVotes={this.state.showVotes}
+              showBusy={this.state.allAnimationsFinished} // Only show busy when there isn't an active animation.
+              showPresence={true}
+              playerDisabledFilter={DISABLE_EXECUTED_PLAYERS}
+            />
+            <MissingPlayers
+              gameState={gameState}
+              isHost={!!this.websocket?.isHost}
+              sendWSCommand={this.sendWSCommand}
             />
           </div>
-        </div>
 
-        <p id={"game-footer"}>
-          Lobby {this.state.lobby}
-          <button onClick={this.onClickLeaveLobby}>LEAVE GAME</button>
-        </p>
+          <Board
+            numPlayers={gameState.playerOrder.length}
+            numFascistPolicies={this.state.fascistPolicies}
+            numLiberalPolicies={this.state.liberalPolicies}
+            electionTracker={this.state.electionTracker}
+            drawDeckSize={this.state.drawDeckSize}
+            discardDeckSize={this.state.discardDeckSize}
+          />
 
-        <div style={{ textAlign: "center" }}>
-          <div id="snackbar">{this.state.snackbarMessage}</div>
+          <p id="game-footer">
+            Lobby {this.state.lobby}
+            <button className="quiet" onClick={this.onClickLeaveLobby}>
+              Odejít ze hry
+            </button>
+          </p>
+        </main>
+        <div id="snackbar" role="status">
+          {this.state.snackbarMessage}
         </div>
-      </div>
+      </>
     );
   }
 
@@ -1633,12 +1493,27 @@ class App extends Component<{}, AppState> {
     }
     return (
       <>
-        <HelmetMetaData />
-        {this.state.connectionNotice !== "" && (
-          <p id={"connection-notice"} role={"status"}>
-            {this.state.connectionNotice}
-          </p>
-        )}
+        <div id="top-bar">
+          <header>
+            <h1>
+              <img src="logo192.png" alt="" width="36" height="36" />
+              Secret Hitler
+            </h1>
+            {this.state.page === PAGE.GAME &&
+              this.state.gameState.players[this.state.name] &&
+              !isVictoryState(this.state.gameState.state) && (
+                <RolePanel
+                  gameState={this.state.gameState}
+                  user={this.state.name}
+                />
+              )}
+          </header>
+          {this.state.connectionNotice !== "" && (
+            <p id="connection-notice" role="status">
+              {this.state.connectionNotice}
+            </p>
+          )}
+        </div>
         {page_render}
       </>
     );

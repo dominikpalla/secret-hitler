@@ -1,48 +1,38 @@
-# Secret-Hitler-Online
-![](https://i.postimg.cc/zvnLRbqq/place-policy.gif)
+# Secret Hitler
 
-A fan-made web adaptation of [Secret Hitler](https://secrethitler.com), a social deduction board game for up to 10 players by Goat, Wolf & Cabbage. You can play it with friends at [secret-hitler.online](https://secret-hitler.online)!
+Česká webová hra se skrytými rolemi pro 5 až 10 hráčů podle deskovky [Secret Hitler](https://secrethitler.com) (Goat, Wolf, & Cabbage). Hraje se na [dominikpalla.github.io/secret-hitler](https://dominikpalla.github.io/secret-hitler/).
 
-### The Game
-In the game, players are divided into Liberals, Fascists, and one secret Hitler. The Liberals must work together (or not) to discover the secret Hitler hiding in their midst, all while the Fascists try to elevate the secret Hitler to power. Pass policies to achieve victory and unlock presidential powers to investigate your friends. 
+Jeden hráč založí lobby a pošle ostatním odkaz. Hru si můžete přidat na plochu telefonu jako aplikaci. Chybějící místa do pěti doplní boti, takže se dá hrát i sólo a bez internetu.
 
-Can you find and stop the Secret Hitler?
+## Jak to funguje
 
-### How to Play: 
-Go to [secret-hitler.online](https://secret-hitler.online) and open a new lobby! Use the lobby's code or the provided link to invite your friends. You can play with up to 10 players at once!
+- **Bez serveru.** Lobby i hra běží v prohlížeči zakladatele (`frontend/src/server`). Ostatní se k němu připojují přes WebRTC. Veřejná služba [PeerJS](https://peerjs.com) prohlížeče jen seznámí.
+- **Kdo odejde, zešedne.** Ostatní to vidí hned, jak hráč dá prohlížeč do pozadí nebo zhasne telefon. Po návratu pokračuje na svém místě. Zakladatel za něj mezitím může nechat hrát bota.
+- **Když odejde zakladatel, hra čeká.** Pokračuje po jeho návratu, i když stránku znovu načte.
+- **Role je schovaná.** Ukáže ji tlačítko Moje role. Po odchodu ze stránky se sama skryje.
 
-There are instructions on how to play the game provided on the website, and plenty of helpful tips are provided for first-time players. The game takes care of rules for you, making it easy to pick up and play. 
+Prohlížeč zakladatele zná všechny role. Ostatní mu musí věřit, že je nehledá ve vývojářských nástrojích.
 
-For more information, read the [official rulebook here](https://www.secrethitler.com/assets/Secret_Hitler_Rules.pdf).
+## Pravidla
 
-## About this fork
-This is a modified version of [Secret-Hitler-Online by ShrimpCryptid](https://github.com/ShrimpCryptid/Secret-Hitler-Online), shared under the same [CC BY-NC-SA 4.0](LICENSE) license. The rules, texts, art and bots are those of the original. What changed:
+Platí [oficiální pravidla](https://www.secrethitler.com/assets/Secret_Hitler_Rules.pdf) s jednou změnou: Hitler vždycky zná všechny fašisty. Při 7 a více hráčích ale fašisté nevědí, kdo je Hitler. Podle originálu je to při 7 a více hráčích naopak.
 
-- **No server.** The lobby and the game run in the browser of the player who creates the lobby (`frontend/src/server`, a TypeScript port of the Java backend). The others connect to it over WebRTC; the public [PeerJS](https://peerjs.com) broker only introduces the browsers to each other. The website is static and runs on GitHub Pages.
-- **Players can drop out and return.** When a phone falls asleep, the browser goes to the background or the page reloads, the player returns to their seat automatically. The game waits when the host is away. The host can let a bot play for a missing player.
-- **Installable app (PWA)** that also opens offline for a game with bots.
-- All player icons are available without sharing the website. Analytics were removed and fonts are bundled.
+## Vývoj
 
-The host's browser knows all roles, so the host has to be trusted not to look for them in the developer tools.
+```sh
+cd frontend
+npm install
+npm start        # hra na http://localhost:3000
+npm test         # testy pravidel, lobby a botů
+npm run build    # web do složky build
+```
 
-The `backend` folder is the original Java server. This version does not use it.
+Web běží na GitHub Pages z větve `gh-pages`, kde je obsah složky `build`. Složka `backend` je původní server v Javě a tahle verze ji nepoužívá.
 
-## About this project
-### Technical Details
-The Java server is divided into the [game simulation](src/main/java/game) and the [REST API](src/main/java/server). Communication between the server and client is done via websocket and HTTP requests, using the [Javalin library](https://javalin.io/).
+## Autoři a licence
 
-The [webpage](/secret-hitler-online-interface) is written in [React](https://reactjs.org/), and features animations created with CSS. Assets were either adapted from the original board game or created using [Inkscape](https://inkscape.org/).
+Tohle je upravená verze projektu [Secret-Hitler-Online](https://github.com/ShrimpCryptid/Secret-Hitler-Online) od ShrimpCryptid (© 2020-2023), který vychází z deskové hry Secret Hitler od Goat, Wolf, & Cabbage (© 2016-2020). Stejně jako originál ji šíříme pod licencí [CC BY-NC-SA 4.0](LICENSE).
 
-### Creative Commons License and Credit
-Secret Hitler Online is licensed under [Creative Commons BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), and is adapted from the original board game released by Goat, Wolf & Cabbage (© 2016-2020). 
+Proti předloze je nová grafika, čeština, hra bez serveru, návraty do rozehrané hry, aplikace na plochu a změna pravidel popsaná výše. Písmo [Jost](https://github.com/indestructible-type/Jost) má licenci SIL OFL 1.1.
 
-*(This project is not affiliated with or endorsed by Goat, Wolf & Cabbage.)*
-
-#### What's changed from the original?
-![](https://i.postimg.cc/cCNCZxw2/show-votes.gif)
-- Artwork for the boards, policy deck, identity cards, party cards, and liberal/fascist icons were adapted for the website with some minor modifications (rounding corners, adding depth, shadows).
-- Custom assets (made in Inkscape) were added based on the style of the original, most notably for the election tracker, policy reveal popup windows, and the player icons and tiles.
-- Where possible, fonts were replaced with ones licensed under the [Open Font License](https://scripts.sil.org/cms/scripts/page.php?site_id=nrsi&id=OFL), namely [Germania One](https://fonts.google.com/specimen/Germania+One) and [Montserrat](https://fonts.google.com/specimen/Montserrat).
-- The web interface, animations, and server are new additions that use the same rules from the original game.
-
-### Report problems or suggest features on the [Issues page](https://github.com/ShrimpCryptid/Secret-Hitler-Online/issues).
+Projekt nemá nic společného s Goat, Wolf, & Cabbage a není jimi schválený.

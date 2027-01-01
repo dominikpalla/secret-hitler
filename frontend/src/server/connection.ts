@@ -21,10 +21,10 @@ const BROKER_TIMEOUT = 8000;
 const LOGIN_TIMEOUT = 15000;
 
 const MESSAGE_AWAY =
-  "The host is away or offline. The game will continue when they return.";
-const MESSAGE_LOST = "Connection lost. Reconnecting...";
+  "Zakladatel teď není ve hře. Jakmile se vrátí, budete pokračovat.";
+const MESSAGE_LOST = "Spojení vypadlo. Připojuji se znovu…";
 const MESSAGE_NO_BROKER =
-  "Other players cannot join or return right now. Reconnecting...";
+  "Ostatní se teď nemůžou připojit ani vrátit. Obnovuji spojení…";
 
 const getPeerId = (code: string) =>
   "secret-hitler-online-p2p-" + code.toLowerCase();
@@ -53,6 +53,22 @@ function onWake(callback: () => void): () => void {
     document.removeEventListener("resume", listener);
     window.removeEventListener("pageshow", listener);
     window.removeEventListener("online", listener);
+  };
+}
+
+const isPageHidden = () => document.visibilityState === "hidden";
+
+/** Reports whenever the page goes to the background or comes back. */
+function onAwayChange(callback: (isAway: boolean) => void): () => void {
+  const onChange = () => callback(isPageHidden());
+  const onHide = () => callback(true);
+  document.addEventListener("visibilitychange", onChange);
+  window.addEventListener("pagehide", onHide);
+  window.addEventListener("pageshow", onChange);
+  return () => {
+    document.removeEventListener("visibilitychange", onChange);
+    window.removeEventListener("pagehide", onHide);
+    window.removeEventListener("pageshow", onChange);
   };
 }
 
@@ -132,7 +148,17 @@ class Host {
   }
 
   connect(connection: Connection, name: string): LoginStatus {
-    return this.lobby.connect(connection, name, playerKey, true);
+    return this.lobby.connect(
+      connection,
+      name,
+      playerKey,
+      true,
+      isPageHidden()
+    );
+  }
+
+  setAway(connection: Connection, isAway: boolean) {
+    this.lobby.setAway(connection, isAway);
   }
 
   onCommand(connection: Connection, command: object) {
@@ -243,11 +269,19 @@ class Host {
           const result = this.lobby.checkLogin(message.name, message.key);
           send({ type: "status", status: result, joined: true });
           if (result === LoginStatus.OK) {
-            this.lobby.connect(guest, message.name, message.key);
+            this.lobby.connect(
+              guest,
+              message.name,
+              message.key,
+              false,
+              message.away === true
+            );
           }
           return;
         case "command":
           return this.lobby.onCommand(guest, message.command || {});
+        case "away":
+          return this.lobby.setAway(guest, message.away === true);
         case "bye":
           return this.lobby.onConnectionClosed(guest);
         case "leave":
@@ -282,9 +316,14 @@ class Host {
 class LocalSocket extends GameSocket {
   readonly isHost = true;
   private connection: Connection;
+  private stopAwayReports: () => void;
 
   constructor(private host: Host, name: string) {
     super();
+    // The others have to hear about it before the browser suspends this page.
+    this.stopAwayReports = onAwayChange((isAway) =>
+      host.setAway(this.connection, isAway)
+    );
     this.connection = {
       // Everything goes through JSON, so the interface never shares any
       // objects with the running game.
@@ -315,11 +354,13 @@ class LocalSocket extends GameSocket {
 
   close() {
     this.isClosed = true;
+    this.stopAwayReports();
     this.host.onConnectionClosed(this.connection);
   }
 
   leave() {
     this.isClosed = true;
+    this.stopAwayReports();
     this.host.close();
     hosted = null;
     saveHostedLobby(null);
@@ -337,6 +378,7 @@ class RemoteSocket extends GameSocket {
   private attemptTimer?: ReturnType<typeof setTimeout>;
   private heartbeat: ReturnType<typeof setInterval>;
   private stopOnWake: () => void;
+  private stopAwayReports: () => void;
   private attempts = 0;
   private lastSeen = Date.now();
   private lastTick = Date.now();
@@ -348,6 +390,9 @@ class RemoteSocket extends GameSocket {
     super();
     this.heartbeat = setInterval(() => this.onTick(), 2500);
     this.stopOnWake = onWake(() => this.onWake());
+    this.stopAwayReports = onAwayChange((isAway) =>
+      this.sendRaw({ type: "away", away: isAway })
+    );
     this.openPeer();
   }
 
@@ -379,6 +424,7 @@ class RemoteSocket extends GameSocket {
     clearTimeout(this.retryTimer!);
     clearTimeout(this.attemptTimer!);
     this.stopOnWake();
+    this.stopAwayReports();
     const peer = this.peer;
     setTimeout(() => peer && peer.destroy(), 500); // Let the goodbye through.
   }
@@ -401,6 +447,7 @@ class RemoteSocket extends GameSocket {
       type: this.isJoining ? "join" : "check",
       name: this.name,
       key: playerKey,
+      away: isPageHidden(),
     });
   }
 
@@ -422,7 +469,7 @@ class RemoteSocket extends GameSocket {
       if (isCurrent()) {
         this.retry(MESSAGE_AWAY);
       }
-    }, 8000);
+    }, this.attempts === 0 ? 4000 : 8000); // Slow networks get more time.
 
     peer.on("open", () => {
       if (!isCurrent() || this.channel) {
@@ -537,15 +584,15 @@ let checked: RemoteSocket | null = null;
 export function getLoginError(status: LoginStatus, name: string): string {
   switch (status) {
     case LoginStatus.NOT_FOUND:
-      return "The lobby could not be found.";
+      return "Lobby s tímhle kódem neběží.";
     case LoginStatus.NAME_TAKEN:
-      return `There is already a user with the name '${name}' in the lobby.`;
+      return `Jméno ${name} už v lobby někdo má.`;
     case LoginStatus.IN_GAME:
-      return "The lobby is currently in a game.";
+      return "V lobby se právě hraje. Počkej na konec hry.";
     case LoginStatus.FULL:
-      return "The lobby is currently full.";
+      return "Lobby je plné.";
     default:
-      return "There was an error connecting to the lobby. Please try again.";
+      return "Připojení se nepovedlo. Zkus to znovu.";
   }
 }
 
@@ -555,7 +602,7 @@ export function getLoginError(status: LoginStatus, name: string): string {
  */
 export async function createLobby(): Promise<string> {
   if (!(await claimHosting())) {
-    throw new Error("You already have a lobby open in another window.");
+    throw new Error("Lobby už máš otevřené v jiném okně.");
   }
   if (hosted) {
     hosted.close();

@@ -53,10 +53,12 @@ export type GameState = {
   peek?: PolicyType[];
   /** The party of the investigated player. Only sent to the president. */
   investigation?: PolicyType;
-  /** Disconnected players that the game is waiting for. */
+  /** Players who are away or disconnected, and nobody plays for them. */
   missing: string[];
-  /** Disconnected players that a bot is playing for. */
+  /** Players who are away or disconnected while a bot plays for them. */
   replaced: string[];
+  /** Players who have been bots since the start of the game. */
+  bots: string[];
 
   usernames?: string[];
   /** Maps from usernames to icon keys */

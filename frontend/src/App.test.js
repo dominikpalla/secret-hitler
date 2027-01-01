@@ -4,6 +4,6 @@ import App from "./App";
 
 test("opens on the login page", () => {
   const { getByText } = render(<App />);
-  expect(getByText("CREATE LOBBY")).toBeDisabled();
-  expect(getByText("JOIN")).toBeDisabled();
+  expect(getByText("Založit lobby")).toBeDisabled();
+  expect(getByText("Připojit se")).toBeDisabled();
 });

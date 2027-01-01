@@ -11,7 +11,6 @@ type PeekPromptProps = {
 
 type PeekPromptState = {
   waitingForServer: boolean;
-  selection: number | undefined;
 };
 
 class PeekPrompt extends Component<PeekPromptProps, PeekPromptState> {
@@ -21,7 +20,6 @@ class PeekPrompt extends Component<PeekPromptProps, PeekPromptState> {
     super(props);
     this.state = {
       waitingForServer: false,
-      selection: undefined,
     };
     this.onButtonClick = this.onButtonClick.bind(this);
   }
@@ -44,17 +42,13 @@ class PeekPrompt extends Component<PeekPromptProps, PeekPromptState> {
   render() {
     return (
       <ButtonPrompt
-        label={"PEEK"}
-        headerText={"These are the next three policies in the draw deck."}
-        buttonText={"OKAY"}
+        label={"Nahlédnutí do balíčku"}
+        headerText={"Tohle jsou tři vrchní zákony v balíčku. Vidíš je jen ty."}
+        buttonText={"Rozumím"}
         buttonOnClick={this.onButtonClick}
         buttonDisabled={this.state.waitingForServer}
       >
-        <PolicyDisplay
-          policies={this.props.policies}
-          onClick={(index: number) => this.setState({ selection: index })}
-          allowSelection={false}
-        />
+        <PolicyDisplay policies={this.props.policies} />
       </ButtonPrompt>
     );
   }

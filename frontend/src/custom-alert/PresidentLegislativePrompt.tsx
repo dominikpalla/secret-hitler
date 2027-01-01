@@ -2,7 +2,6 @@ import React, { Component } from "react";
 import ButtonPrompt from "./ButtonPrompt";
 import { SERVER_TIMEOUT } from "../constants";
 
-import "../util/PolicyDisplay.css";
 import PolicyDisplay from "../util/PolicyDisplay";
 import { PolicyType, SendWSCommand, WSCommandType } from "../types";
 
@@ -46,15 +45,14 @@ class PresidentLegislativePrompt extends Component<
     });
   }
 
-  // noinspection DuplicatedCode
   render() {
     return (
       <ButtonPrompt
-        label={"LEGISLATIVE SESSION"}
+        label={"Projednávání zákonů"}
         headerText={
-          "Choose a policy to discard. The remaining policies are given to the chancellor."
+          "Vyber zákon, který odhodíš. Zbylé dva dostane kancléř."
         }
-        buttonText={"DISCARD"}
+        buttonText={"Odhodit"}
         buttonOnClick={this.onButtonClick}
         buttonDisabled={
           this.state.selection === undefined || this.state.waitingForServer
@@ -64,7 +62,6 @@ class PresidentLegislativePrompt extends Component<
           policies={this.props.policyOptions}
           onClick={(index: number) => this.setState({ selection: index })}
           selection={this.state.selection}
-          allowSelection={true}
         />
       </ButtonPrompt>
     );

@@ -1,4 +1,4 @@
-import { GameState, LobbyState } from "../types";
+import { GameState, LobbyState, PolicyType, Role } from "../types";
 
 export const isVictoryState = (lobbyState: LobbyState): boolean => {
   return (
@@ -9,10 +9,21 @@ export const isVictoryState = (lobbyState: LobbyState): boolean => {
   );
 };
 
-/**
- * Returns true if players with the Hitler role should know which players have
- * the Fascist role.
- */
-export const doesHitlerKnowFascists = (gameState: GameState): boolean => {
-  return gameState.playerOrder.length <= 6;
+/** In small games, the only fascist knows who Hitler is. */
+export const doFascistsKnowHitler = (gameState: GameState): boolean =>
+  gameState.playerOrder.length <= 6;
+
+export const ROLE_NAMES: Record<Role, string> = {
+  [Role.LIBERAL]: "Liberál",
+  [Role.FASCIST]: "Fašista",
+  [Role.HITLER]: "Hitler",
 };
+
+export const POLICY_NAMES: Record<PolicyType, string> = {
+  [PolicyType.LIBERAL]: "Liberální zákon",
+  [PolicyType.FASCIST]: "Fašistický zákon",
+};
+
+/** Chooses the Czech plural form for a number. */
+export const plural = (n: number, one: string, few: string, many: string) =>
+  n === 1 ? one : n >= 2 && n <= 4 ? few : many;

@@ -6,20 +6,17 @@
  * It knows nothing about the network. Each member is reached through a
  * `Connection`, and may drop out and come back at any time.
  */
-import { GameState, LobbyState, Role, WSCommandType } from "../types";
+import { GameState, LobbyState, WSCommandType } from "../types";
 import {
   MAX_PLAYERS,
+  knowsIdentity,
   MIN_PLAYERS,
   RuleError,
   SecretHitlerGame,
   shuffle,
 } from "./game";
 import CpuPlayer from "./cpuPlayer";
-import {
-  defaultPortrait,
-  lockedPortraits,
-  unlockedPortraits,
-} from "../assets";
+import { defaultPortrait, portraitNames } from "../art/face";
 
 export type Connection = {
   send: (packet: object) => void;
@@ -43,8 +40,12 @@ type Member = {
   key: string;
   isHost: boolean;
   connection: Connection | null;
+  /** The player's page is in the background, so they do not see the game. */
+  isAway: boolean;
   removal?: ReturnType<typeof setTimeout>;
 };
+
+const isPresent = (member: Member) => !!member.connection && !member.isAway;
 
 const MAX_NAME_LENGTH = 12;
 /** How long a lobby waits for a player who closed the game. */
@@ -73,7 +74,11 @@ export default class Lobby {
       this.results = saved.results;
       this.game = saved.game && SecretHitlerGame.restore(saved.game);
       this.cpuPlayers = saved.cpuPlayers.map(CpuPlayer.restore);
-      this.members = saved.members.map((m: any) => ({ ...m, connection: null }));
+      this.members = saved.members.map((m: any) => ({
+        ...m,
+        connection: null,
+        isAway: false,
+      }));
       this.members.forEach((member) => this.scheduleRemoval(member, LOST_TIMEOUT));
       this.update();
     }
@@ -137,7 +142,8 @@ export default class Lobby {
     connection: Connection,
     name: string,
     key: string,
-    isHost = false
+    isHost = false,
+    isAway = false
   ): LoginStatus {
     const status = this.checkLogin(name, key);
     if (status !== LoginStatus.OK) {
@@ -145,7 +151,7 @@ export default class Lobby {
     }
     let member = this.getMember(name);
     if (!member) {
-      member = { name, key, isHost, connection: null };
+      member = { name, key, isHost, connection: null, isAway };
       this.members.push(member);
       const isIconTaken = this.members.some(
         (other) => other !== member && this.icons[other.name] === this.icons[name]
@@ -155,12 +161,15 @@ export default class Lobby {
       }
     }
     if (member.connection) {
-      member.connection.close("You joined this lobby from another window.");
+      member.connection.close("Lobby máš otevřené v jiném okně.");
     }
     clearTimeout(member.removal!);
     member.connection = connection;
     member.key = key;
-    this.removeStandIn(name);
+    member.isAway = isAway;
+    if (!isAway) {
+      this.removeStandIn(name);
+    }
     if (this.results[name]) {
       connection.send(this.results[name]);
     }
@@ -170,6 +179,19 @@ export default class Lobby {
 
   private getMemberOf(connection: Connection): Member | undefined {
     return this.members.find((member) => member.connection === connection);
+  }
+
+  /** The player's page went to the background, or came back from it. */
+  setAway(connection: Connection, isAway: boolean) {
+    const member = this.getMemberOf(connection);
+    if (!member || member.isAway === isAway) {
+      return;
+    }
+    member.isAway = isAway;
+    if (!isAway) {
+      this.removeStandIn(member.name);
+    }
+    this.update();
   }
 
   /** The connection was lost. The player is expected to come back. */
@@ -234,7 +256,7 @@ export default class Lobby {
     this.members.forEach((member) => {
       clearTimeout(member.removal!);
       if (member.connection) {
-        member.connection.close("The host closed the lobby.");
+        member.connection.close("Zakladatel lobby zavřel.");
       }
     });
   }
@@ -298,13 +320,18 @@ export default class Lobby {
     const game = new SecretHitlerGame(shuffle(usernames.concat(cpuNames)));
     this.game = game;
     this.results = {};
+    const taken = usernames.map((user) => this.icons[user]);
+    const free = shuffle(
+      portraitNames.filter((portrait) => !taken.includes(portrait))
+    );
+    cpuNames.forEach((cpuName, i) => (this.icons[cpuName] = free[i]));
     this.cpuPlayers = cpuNames.map((cpuName) => new CpuPlayer(cpuName, game));
     clearTimeout(this.cpuTimer!);
     this.cpuTimer = undefined;
   }
 
   private selectIcon(name: string, icon: any) {
-    if (!unlockedPortraits.concat(lockedPortraits).includes(icon)) {
+    if (!portraitNames.includes(icon)) {
       throw new RuleError("There is no such icon.");
     }
     if (!this.members.some((member) => this.icons[member.name] === icon)) {
@@ -316,20 +343,20 @@ export default class Lobby {
     const me = game.getPlayer(name);
     const isPresident = game.currentPresident === name;
     const isChancellor = game.currentChancellor === name;
-    const showAllRoles =
-      game.hasGameFinished() ||
-      me.identity === Role.FASCIST ||
-      (me.identity === Role.HITLER && game.players.length <= 6);
 
     const players: GameState["players"] = {};
     game.players.forEach((player) => {
       players[player.username] = {
         alive: player.alive,
         investigated: player.investigated,
-        id: player === me || showAllRoles ? player.identity : undefined,
+        id:
+          game.hasGameFinished() ||
+          knowsIdentity(me, player, game.players.length)
+            ? player.identity
+            : undefined,
       };
     });
-    const seats = this.members.filter((member) => !member.connection);
+    const seats = this.members.filter((member) => !isPresent(member));
     const hasStandIn = (member: Member) =>
       this.cpuPlayers.some((cpu) => cpu.name === member.name);
 
@@ -372,6 +399,9 @@ export default class Lobby {
         ? []
         : seats.filter((m) => !hasStandIn(m)).map((m) => m.name),
       replaced: seats.filter(hasStandIn).map((m) => m.name),
+      bots: game.players
+        .map((player) => player.username)
+        .filter((username) => !this.getMember(username)),
     };
   }
 
@@ -384,7 +414,12 @@ export default class Lobby {
     this.members.forEach((member) => {
       const packet = game
         ? this.getGamePacket(game, member.name)
-        : { type: "lobby", usernames: this.getUsernames(), icon: this.icons };
+        : {
+            type: "lobby",
+            usernames: this.getUsernames(),
+            icon: this.icons,
+            missing: this.members.filter((m) => !isPresent(m)).map((m) => m.name),
+          };
       if (game && game.hasGameFinished()) {
         this.results[member.name] = packet;
       }
@@ -450,7 +485,7 @@ export default class Lobby {
     switch (message.command) {
       case WSCommandType.REPLACE_WITH_BOT:
         const target = this.getMember(message.target);
-        if (!isHost || !target || target.connection) {
+        if (!isHost || !target || isPresent(target)) {
           throw new RuleError("Only missing players can be replaced by the host.");
         }
         return this.addStandIn(target.name);

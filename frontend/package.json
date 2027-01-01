@@ -13,8 +13,7 @@
 		"extends": "react-app"
 	},
 	"dependencies": {
-		"@fontsource/germania-one": "^6.0.1",
-		"@fontsource/montserrat": "^6.0.2",
+		"@fontsource/jost": "^6.0.2",
 		"@testing-library/jest-dom": "^5.16.2",
 		"@testing-library/react": "^12.1.2",
 		"@testing-library/user-event": "^7.2.1",
@@ -22,13 +21,10 @@
 		"peerjs": "^1.5.5",
 		"query-string": "^6.14.1",
 		"react": "^16.14.0",
-		"react-alice-carousel": "^2.5.1",
 		"react-dom": "^16.14.0",
-		"react-helmet": "^6.1.0",
 		"react-router": "^5.2.0",
 		"react-router-config": "^5.1.1",
 		"react-router-dom": "^5.2.0",
-		"react-textfit": "^1.1.1",
 		"typescript": "^3.9.10"
 	},
 	"devDependencies": {

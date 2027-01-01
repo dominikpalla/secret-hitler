@@ -37,13 +37,13 @@ export default function InstallApp(): ReactElement | null {
   }
   if (installPrompt) {
     return (
-      <button onClick={() => installPrompt.prompt()}>INSTALL AS AN APP</button>
+      <button onClick={() => installPrompt.prompt()}>Nainstalovat jako aplikaci</button>
     );
   }
   if (isIOS) {
     return (
-      <p>
-        To install the game as an app, tap Share and then Add to Home Screen.
+      <p className="muted">
+        Na plochu hru přidáš v Safari přes Sdílet a Přidat na plochu.
       </p>
     );
   }

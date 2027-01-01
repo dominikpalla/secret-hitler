@@ -98,23 +98,20 @@ export const SelectNominationPrompt = (
     <SelectPlayerPrompt
       user={user}
       commandType={WSCommandType.NOMINATE_CHANCELLOR}
-      label={"NOMINATION"}
+      label={"Vyber kancléře"}
+      buttonText={"Navrhnout"}
       gameState={gameState}
       sendWSCommand={sendWSCommand}
       renderHeader={() => {
         return (
-          <div>
-            <p className="left-align">
-              Nominate a player to become the next Chancellor.
-            </p>
-            <p
-              className="left-align highlight"
-              hidden={!shouldFascistVictoryWarningBeShown}
-            >
-              Fascists will win if Hitler is nominated and voted in as
-              Chancellor!
-            </p>
-          </div>
+          <>
+            <p>Vyber, s kým chceš vládnout. O vládě pak všichni hlasují.</p>
+            {shouldFascistVictoryWarningBeShown && (
+              <p className="warning">
+                Jestli vybereš Hitlera a vláda projde, fašisté vyhrají.
+              </p>
+            )}
+          </>
         );
       }}
       disabledFilter={DISABLE_TERM_LIMITED_PLAYERS}
@@ -145,22 +142,15 @@ export const SelectInvestigationPrompt = (
       commandType={WSCommandType.GET_INVESTIGATION}
       disabledFilter={DISABLE_INVESTIGATED_PLAYERS}
       includeUser={false}
-      label={"INVESTIGATE LOYALTY"}
+      label={"Prověrka"}
+      buttonText={"Prověřit"}
       renderHeader={() => {
         return (
           <>
-            <p className={"left-align"}>
-              Choose a player and investigate their party alignment. You'll
-              learn if the player is a member of the Fascist or Liberal party,
-              but not their specific role (e.g., Hitler).
+            <p>
+              Uvidíš, ke které straně hráč patří. Hitler se ukáže jako fašista.
             </p>
-            <p className={"left-align"}>
-              Players that have been investigated once cannot be investigated
-              again.
-            </p>
-            <p className={"left-align highlight"}>
-              (Remember that you can lie about the player's party alignment!)
-            </p>
+            <p>Každého jde prověřit jen jednou.</p>
           </>
         );
       }}
@@ -181,9 +171,9 @@ export const SelectSpecialElectionPrompt = (
       commandType={WSCommandType.REGISTER_SPECIAL_ELECTION}
       disabledFilter={DISABLE_EXECUTED_PLAYERS}
       includeUser={false}
-      label={"SPECIAL ELECTION"}
+      label={"Zvláštní volba"}
       headerText={
-        "Choose any player to become the next president. Once their term is finished, the order continues as normal."
+        "Vyber příštího prezidenta. Po něm se pokračuje v původním pořadí."
       }
     />
   );
@@ -202,16 +192,17 @@ export const SelectExecutionPrompt = (
       commandType={WSCommandType.REGISTER_EXECUTION}
       disabledFilter={DISABLE_EXECUTED_PLAYERS}
       includeUser={false}
-      label={"EXECUTION"}
+      label={"Poprava"}
+      buttonText={"Popravit"}
       renderHeader={() => {
         return (
           <>
-            <p className={"left-align"}>
-              Choose a player to execute. That player can no longer speak, vote,
-              or run for office.
+            <p>
+              Vyber, koho popravíš. Po smrti se nemluví, nehlasuje ani
+              nekandiduje.
             </p>
-            <p className={"left-align highlight"}>
-              The game ends and Liberals win if Hitler is executed.
+            <p className="warning">
+              Jestli popravíš Hitlera, liberálové vyhrají.
             </p>
           </>
         );
